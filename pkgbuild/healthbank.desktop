@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Healthbank
+Comment=Your health data, on your own machine
+Comment[ru]=Ваши данные о здоровье на вашем компьютере
+Exec=healthbank
+Icon=healthbank
+Terminal=false
+Categories=Utility;MedicalSoftware;
+StartupWMClass=healthbank

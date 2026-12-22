@@ -1,0 +1,43 @@
+#!/bin/sh
+# bin/install          builds an Arch package and installs it (asks for sudo)
+# bin/install --user   copies the app into your home folder, no sudo
+# bin/install --remove removes the copy in your home folder
+#
+# The health data (~/.local/share/healthbank) is never touched.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+case "${1:-}" in
+  --remove)
+    rm -f "$HOME/.local/bin/healthbank" "$DATA/applications/healthbank.desktop" \
+      "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
+    echo "Removed Healthbank from $HOME/.local"
+    ;;
+  --user)
+    "$ROOT/bin/build"
+    install -Dm755 "$ROOT/build/healthbank" "$HOME/.local/bin/healthbank"
+    install -Dm644 "$ROOT/pkgbuild/healthbank.svg" "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
+    install -Dm644 "$ROOT/pkgbuild/healthbank.desktop" "$DATA/applications/healthbank.desktop"
+    sed -i "s|^Exec=healthbank|Exec=$HOME/.local/bin/healthbank|" "$DATA/applications/healthbank.desktop"
+    echo "Installed Healthbank into $HOME/.local"
+    ;;
+  *)
+    "$ROOT/bin/build"
+    cd "$ROOT/pkgbuild"
+    makepkg -fs --noconfirm "$@"
+    # sudo needs a terminal to ask for the password; without one (a script,
+    # an agent) the desktop's password dialog does the asking.
+    PACKAGE="$(ls -t "$ROOT"/pkgbuild/healthbank-[0-9]*.pkg.tar.* | head -1)"
+    if [ -t 0 ]; then
+      sudo pacman -U --noconfirm "$PACKAGE"
+    else
+      pkexec pacman -U --noconfirm "$PACKAGE"
+    fi
+    # The package now owns the program: drop the copy in the home folder,
+    # which would otherwise be found first.
+    rm -f "$HOME/.local/bin/healthbank" "$DATA/applications/healthbank.desktop" \
+      "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
+    ;;
+esac

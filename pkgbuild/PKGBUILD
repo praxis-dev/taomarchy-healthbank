@@ -1,0 +1,25 @@
+pkgname=healthbank
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Your health data in one encrypted file on your own machine: entered by text, voice or screenshot, readable by any model'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'sqlcipher' 'libsodium' 'libsecret')
+optdepends=('tesseract: read pictures without a model' 'tesseract-data-eng: read pictures without a model')
+makedepends=('gcc' 'make' 'pkgconf')
+options=('!debug')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/healthbank "$pkgdir/usr/bin/healthbank"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/healthbank.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/healthbank.svg"
+  install -Dm644 "$startdir/healthbank.desktop" "$pkgdir/usr/share/applications/healthbank.desktop"
+}
