@@ -107,8 +107,9 @@ QString Reader::prompt(const QList<Metric> &metrics, const QList<QJsonObject> &e
         "tables, for the amounts stated (a usual serving when none is stated): one reading for each, with "
         "`estimated` true. A nutrient the entry states itself is taken as stated, with `estimated` false, and "
         "not estimated. When the entry already gives the totals of a meal or a day, take those and estimate "
-        "nothing. Estimate nothing but these four. A food or a dish is never a new measure, and its words are "
-        "never a `phrase`.\n"
+        "nothing. Estimate nothing but these four. A food or a dish is never a measure of its own: give no "
+        "reading for it even when the catalog lists one under its name, make no new measure for it, and never "
+        "give its words as a `phrase`.\n"
         "- Use a measure of the catalog whenever one fits. Give the value in a unit the measure lists, "
         "converting when the entry uses another; leave the unit empty when the entry gives none.\n"
         "- For a compound measure give every part and no value. For a text measure give the text and no value.\n"
@@ -118,7 +119,9 @@ QString Reader::prompt(const QList<Metric> &metrics, const QList<QJsonObject> &e
         "comment of your own into note; leave it empty when the user made no remark.\n"
         "- `phrase` is the short words the user used for the measure, when they are not already in the "
         "catalog's list for it.\n"
-        "- `time` only when the entry or the picture says when it was measured.\n"
+        "- `time` only when the entry or the picture itself says when it was measured or eaten; otherwise "
+        "empty. The time the entry was made, given below, is there to work out words such as \"this "
+        "morning\".\n"
         "- `confidence` below 0.6 when you are not sure what was meant or cannot read a digit clearly.\n\n";
     prompt += "Catalog (key | name | kind | parts or unit | what the user calls it):\n" + Catalog::digest(metrics) + "\n\n";
     if (!examples.isEmpty()) {
@@ -129,7 +132,7 @@ QString Reader::prompt(const QList<Metric> &metrics, const QList<QJsonObject> &e
                                example.value("was").toString(), example.value("now").toString());
         prompt += "\n";
     }
-    prompt += QString("Local time now: %1\n\n").arg(now.toString("yyyy-MM-dd HH:mm, dddd"));
+    prompt += QString("The entry was made at (local time): %1\n\n").arg(now.toString("yyyy-MM-dd HH:mm, dddd"));
     if (!imageName.isEmpty())
         prompt += QString("The entry is the picture in the file %1 in the current folder. Look at that one file "
                           "and at nothing else.\n").arg(imageName);

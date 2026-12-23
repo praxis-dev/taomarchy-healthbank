@@ -113,7 +113,7 @@ void Intake::read(Entry entry, const QByteArray &image, QList<Metric> metrics, b
 
     auto *job = new ReaderJob(this);
     const QString imageName = image.isEmpty() || !choice.seesPictures() ? QString() : "entry." + Reader::imageType(image);
-    const QString prompt = Reader::prompt(metrics, examples, QDateTime::currentDateTime(), entry.text, imageName, seen);
+    const QString prompt = Reader::prompt(metrics, examples, entry.time, entry.text, imageName, seen);
     entry.reader = choice.name();
     connect(job, &ReaderJob::finished, this,
             [this, job, entry, replace](bool ok, const QByteArray &answer, const QString &problem) mutable {
