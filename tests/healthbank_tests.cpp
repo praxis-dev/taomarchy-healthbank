@@ -413,6 +413,154 @@ private slots:
         QVERIFY(!readings[0].estimated);
     }
 
+    void aDayIsKeptAsRecords()
+    {
+        QTemporaryDir dir;
+        MemoryKeyring keyring;
+        Store store(dir.filePath("health"), &keyring);
+        QString error;
+        QVERIFY(store.open(&error));
+        // Readings as an older version wrote them: in no record.
+        QList<Metric> builtIn = Catalog::builtIn();
+        QVERIFY(store.putMetrics(builtIn, &error));
+        const QDateTime noon(QDate::currentDate(), QTime(12, 0));
+        Entry old;
+        old.text = "weight 80, body fat 20";
+        old.time = noon.addSecs(-3 * 3600);
+        QVERIFY(store.addEntry(&old, {}, &error));
+        Reading weight, fat;
+        weight.metric = "weight"; weight.hasValue = true; weight.value = 80; weight.time = old.time;
+        fat.metric = "body_fat"; fat.hasValue = true; fat.value = 20; fat.time = old.time;
+        QVERIFY(store.attach(old, {weight, fat}, {}, &error));
+        QVERIFY(!store.filed());
+        QVERIFY2(Catalog::seed(store, &error), qPrintable(error));
+        QVERIFY(store.filed());
+        QList<Reading> readings;
+        QList<Record> records;
+        QVERIFY(store.readingsOf(old.id, &readings, &error));
+        QVERIFY(store.records(noon.addDays(-1), noon.addDays(1), &records, &error));
+        QCOMPARE(records.size(), 1);
+        QCOMPARE(records[0].type, QString("body_composition"));
+        QCOMPARE(records[0].entry, old.id);
+        QCOMPARE(records[0].day, QDate::currentDate().toString(Qt::ISODate));
+        QVERIFY(readings.size() == 2 && readings[0].record == records[0].id && readings[1].record == records[0].id);
+
+        // A pressure and the pulse taken with it are one measurement.
+        Intake intake(&store);
+        const QString pressure = intake.add("bp 121/79, pulse 61", "text", {}, noon.addSecs(-2 * 3600), &error);
+        QVERIFY(store.readingsOf(pressure, &readings, &error));
+        QCOMPARE(readings.size(), 2);
+        QCOMPARE(readings[0].record, readings[1].record);
+
+        // A meal: its nutrients, and each food with what it holds. The
+        // steps and the calories come as totals of the day from a watch.
+        useReader(store, dir, R"j({"readings":[
+  {"metric":"food","value":null,"parts":[],"unit":"","text":"rice 150 g (195 kcal), egg (78 kcal)","time":"","confidence":0.9,"phrase":"","estimated":false,"span":"moment","meal":"lunch","source":""},
+  {"metric":"calories","value":273,"parts":[],"unit":"kcal","text":"","time":"","confidence":0.8,"phrase":"","estimated":true,"span":"moment","meal":"lunch","source":""},
+  {"metric":"steps","value":5000,"parts":[],"unit":"","text":"","time":"","confidence":0.9,"phrase":"","estimated":false,"span":"day","meal":"","source":"Watch"}],
+ "foods":[{"name":"rice","amount":"150 g","meal":"lunch","calories":195,"protein":4,"carbs":42,"fat":0.4},
+          {"name":"egg","amount":"1","meal":"lunch","calories":78,"protein":6,"carbs":0.6,"fat":5}],
+ "new_metrics":[{"key":"visceral_fat","name":"Visceral fat","kind":"number","unit":"","min":1,"max":60,"daily":"last","aliases":[],"type":"body_composition"}],
+ "note":""})j");
+        const QString lunch = intake.add("lunch: rice and an egg; watch says 5000 steps", "text", {}, noon, &error);
+        intake.wait();
+        QVERIFY(store.readingsOf(lunch, &readings, &error));
+        QCOMPARE(readings.size(), 3);
+        QCOMPARE(readings[0].record, readings[1].record);
+        QVERIFY(readings[2].record != readings[0].record);
+        QCOMPARE(readings[2].span, QString("day"));
+        QCOMPARE(readings[2].source, QString("watch"));
+        QVERIFY(store.records(noon.addDays(-1), noon.addDays(1), &records, &error));
+        QCOMPARE(records.size(), 4);
+        int meals = 0;
+        for (const Record &record : records) {
+            if (record.type != "nutrition")
+                continue;
+            ++meals;
+            QCOMPARE(record.meal, QString("lunch"));
+            QCOMPARE(record.items.size(), 2);
+            QCOMPARE(record.items[0].toObject().value("calories").toDouble(), 195.0);
+        }
+        QCOMPARE(meals, 1);
+        // A new measure says which kind of record it is a field of.
+        Proposal taught;
+        Entry meal;
+        QVERIFY(store.entry(lunch, &meal, &error));
+        QVERIFY2(Catalog::parseProposal(meal.answer.toUtf8(), &taught, &error), qPrintable(error));
+        QCOMPARE(Catalog::typeOf(taught.newMetrics.value(0)), QString("body_composition"));
+        QList<Metric> metrics;
+        QVERIFY(store.metrics(&metrics, &error));
+
+        // The watch read again later: the new total of the day takes the
+        // place of the earlier one. The same from a phone is another
+        // source, and is added.
+        const auto steps = [&](const char *value, const char *source) {
+            useReader(store, dir, QByteArray(R"j({"readings":[{"metric":"steps","value":)j") + value
+                + R"j(,"parts":[],"unit":"","text":"","time":"","confidence":0.9,"phrase":"","estimated":false,"span":"day","meal":"","source":")j"
+                + source + R"j("}],"foods":[],"new_metrics":[],"note":""})j");
+            intake.add("the counter of a device, in words a plain line has not", "text", {}, noon.addSecs(600), &error);
+            intake.wait();
+        };
+        steps("9000", "watch");
+        steps("3000", "phone");
+        QVERIFY(store.readings(noon.addDays(-1), noon.addDays(1), "steps", &readings, &error));
+        QCOMPARE(readings.size(), 2);
+        const QList<Catalog::Day> days = Catalog::days(metrics[Catalog::find(metrics, "steps")], readings);
+        QCOMPARE(days.last().reading.value, 12000.0);
+
+        // A total of the day holds what came before it; what is entered
+        // after it is added.
+        const Metric water = metrics[Catalog::find(metrics, "water")];
+        Reading glass, total, late;
+        glass.metric = total.metric = late.metric = "water";
+        glass.hasValue = total.hasValue = late.hasValue = true;
+        glass.value = 0.3; glass.time = noon.addSecs(-3600);
+        total.value = 1.5; total.time = noon; total.span = "day";
+        late.value = 0.25; late.time = noon.addSecs(3600);
+        QCOMPARE(Catalog::days(water, {glass, total, late}).last().reading.value, 1.75);
+        QCOMPARE(Catalog::days(water, {glass, late}).last().reading.value, 0.55);
+
+        // The day, by kind of data.
+        QList<Report::Line> lines;
+        QJsonObject day;
+        QVERIFY(Report::day(store, QDate::currentDate(), "en", QLocale::c(), &lines, &day, &error));
+        QStringList heads;
+        for (const Report::Line &line : lines)
+            if (line.head && line.indent == 0)
+                heads.append(line.label);
+        QCOMPARE(heads, QStringList({QDate::currentDate().toString(Qt::ISODate), "Activity", "Food", "Body", "Heart"}));
+        QCOMPARE(lines.first().note, QString("records 5 · readings 8"));
+        QCOMPARE(day.value("categories").toArray().size(), 4);
+        const QJsonObject food = day.value("categories").toArray()[1].toObject();
+        QCOMPARE(food.value("records").toArray()[0].toObject().value("name").toString(), QString("Lunch"));
+
+        // A measure that changes its kind takes its readings along; the
+        // foods stay with their meal.
+        QList<Reading> filed;
+        Metric calories = metrics[Catalog::find(metrics, "calories")];
+        calories.type = "exercise";
+        QVERIFY(store.putMetrics({calories}, &error) && Catalog::refile(store, lunch, &error));
+        QVERIFY(store.readingsOf(lunch, &filed, &error) && store.recordsOf(lunch, &records, &error));
+        // (Its steps gave way to the later count of the watch.)
+        QCOMPARE(records.size(), 2);
+        QVERIFY(filed.size() == 2 && filed[0].record != filed[1].record);
+        for (const Record &record : records)
+            QCOMPARE(record.items.size(), record.type == "nutrition" ? 2 : 0);
+        calories.type.clear();
+        QVERIFY(store.putMetrics({calories}, &error) && Catalog::refile(store, lunch, &error));
+
+        // An entry read again leaves its old records behind.
+        useReader(store, dir, R"j({"readings":[{"metric":"water","value":0.3,"parts":[],"unit":"L","text":"","time":"","confidence":0.9,"phrase":""}],"new_metrics":[],"note":""})j");
+        QVERIFY(intake.readAgain(lunch, &error));
+        intake.wait();
+        QVERIFY(store.records(noon.addDays(-1), noon.addDays(1), &records, &error));
+        for (const Record &record : records)
+            QVERIFY(record.type != "nutrition");
+        QJsonObject all;
+        QVERIFY(store.exportAll(false, &all, &error));
+        QCOMPARE(all.value("records").toArray().size(), records.size());
+    }
+
     void aLearnedMeasureCanBeForgotten()
     {
         QTemporaryDir dir;
@@ -560,6 +708,8 @@ private slots:
         intake.add("steps 4000", "text", {}, now.addSecs(-120), &error);
         intake.add("steps 2500, weight 81", "text", {}, now, &error);
         intake.add("symptom headache", "text", {}, now, &error);
+        intake.add("water 0.5", "text", {}, now.addSecs(-60), &error);
+        intake.add("water 1", "text", {}, now, &error);
         QVERIFY(store.putDocument("profile", "height", QJsonObject{{"value", "180 cm"}}, &error));
 
         QJsonObject context;
@@ -568,8 +718,10 @@ private slots:
         QVERIFY2(text.contains("Weight (daily last): last 81 kg"), qPrintable(text));
         QVERIFY(text.contains("7-day average 82 kg"));
         QVERIFY(text.contains("range 81 kg to 83 kg"));
-        // Steps of one day are added up.
-        QVERIFY(text.contains("Steps (daily total): last 6500 steps") || now.time() < QTime(0, 3));
+        // What is drunk through a day is added up; steps typed again are
+        // the count of the day so far, and take the place of the earlier one.
+        QVERIFY2(text.contains("Water (daily total): last 1.5 L") || now.time() < QTime(0, 3), qPrintable(text));
+        QVERIFY(text.contains("Steps (daily total): last 2500 steps") || now.time() < QTime(0, 3));
         QVERIFY(text.contains("Symptom: headache"));
         QVERIFY(text.contains("height: 180 cm"));
     }
@@ -694,10 +846,10 @@ private slots:
                 backend.putAwayPassphrase();
                 QVERIFY(!window->property("passphraseShown").toBool());
                 QCOMPARE(window->property("rows").toList().size(), 5);
-                // The same day as it is stored: the day, its totals (two
-                // measures), two entries and their three readings.
-                QCOMPARE(backend.structure().size(), 1 + 1 + 2 + 2 + 3);
-                QCOMPARE(backend.structure().first().toMap().value("note").toString(), QString("entries 2 · readings 3"));
+                // The same day as it is stored: the day, the body with two
+                // weigh-ins, the heart with one pressure.
+                QCOMPARE(backend.structure().size(), 1 + 1 + 2 + 1 + 1);
+                QCOMPARE(backend.structure().first().toMap().value("note").toString(), QString("records 3 · readings 3"));
                 QCOMPARE(backend.days().size(), 1);
                 QVERIFY(backend.days().first().toMap().value("open").toBool());
                 QVERIFY(QMetaObject::invokeMethod(window, "toggleStructure"));

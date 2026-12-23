@@ -31,10 +31,19 @@ The values in the picture are made up.
   carbohydrates and fat from standard tables, keeps the list of what was
   eaten, and adds it all to the day. Estimates are marked with ≈ until you
   type over them; numbers you state yourself are taken as they are.
-- **Any day, and what is stored for it.** Days lists every day that holds
-  data, to go to one. Structure shows the open day as it is stored: what
-  the day adds up to, then each entry with the readings made from it,
-  their source, confidence and whether they are estimates.
+- **A day is kept the way a health app keeps it.** By kind of data
+  (activity, food, body, heart, sleep, wellbeing, medical), and under each
+  its records: a weigh-in with weight and body fat, a blood pressure
+  measurement with its pulse, a meal (breakfast, lunch, dinner, snack) with
+  each food and what it holds. Days lists every day that holds data, to go
+  to one; Structure shows the open day in this shape, and so does
+  `healthbank day`.
+- **Through the day, or at the end of it.** What you eat, drink or do is
+  added up over the day. A total for the whole day ("watch says 9,400 steps
+  today") holds the day up to then: what was entered before it is part of
+  it, what comes after is added. Given again later, it takes the place of
+  the earlier one from the same device or app; totals from different
+  devices are added.
 - **Nothing is trusted blindly.** A value out of the plausible range, or one
   the model was unsure of, is held until you confirm it (Enter) or change
   it (E).
@@ -42,7 +51,7 @@ The values in the picture are made up.
   (profile, last values, averages, ranges, notes) as Markdown or JSON for
   any model or person. `healthbank export` gives everything as JSON.
 - **Commands** for scripts and agents: `add`, `list`, `metrics`, `edit`,
-  `confirm`, `delete`, `restore`, `metrics forget`, `read`, `reader`, `profile`, `context`,
+  `confirm`, `delete`, `restore`, `day`, `metrics forget`, `metrics type`, `read`, `reader`, `profile`, `context`,
   `export`, `status`, `recover`, `rekey`. `healthbank --help` lists them.
 
 The window follows the Omarchy theme, font, corner rounding and language
@@ -116,7 +125,7 @@ pictures without a model.
 | Left, Right (or H, L) | The day before, the day after |
 | T | Today |
 | G | Choose a day from the days that hold data |
-| S | Show the day as it is stored (totals, entries, readings and their fields), or as the list |
+| S | Show the day as it is stored (by kind of data, record by record), or as the list |
 | E | Change the value of a reading |
 | D or Delete | Delete a reading, or an entry with its readings |
 | R | Read the entry again |
@@ -139,12 +148,19 @@ encrypted on the machine before they leave it.
 - `entries`: what you gave (text, dictated words, a picture), who read it
   and what the reader answered. Readings can be made again from entries by
   a better reader later (`healthbank read <entry>`).
-- `readings`: one value of one measure at one time, in the unit the measure
-  is stored in, with the entry it came from and its source (`manual` now,
-  `connector:<name>` later).
+- `records`: one thing that was measured, eaten or done: its kind
+  (`blood_pressure`, `body_composition`, `nutrition`, `steps`, ...), the day
+  it belongs to, its time, whether it is a moment or the total of the day,
+  the meal, the source (the device or app, `manual` when none was named),
+  the entry it came from, and for a meal the foods with their calories,
+  protein, carbohydrates and fat.
+- `readings`: the fields of a record: one value of one measure at one
+  time, in the unit the measure is stored in, with its record, its entry
+  and its source.
 - `metrics`: the catalog: name, kind (number, compound, scale, text), unit
   and accepted units, your words for it, plausible range, how a day is
-  summed up (last, average, total), and whether it was built in or learned.
+  summed up (last, average, total), the kind of record it is a field of,
+  and whether it was built in or learned.
 - `profile`, `settings`, `examples` (your corrections).
 
 ## Not there yet

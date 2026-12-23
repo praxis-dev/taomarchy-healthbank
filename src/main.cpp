@@ -39,7 +39,9 @@ const char *Usage =
     "                                        add an entry: \"weight 82.4, bp 118/76\"\n"
     "healthbank list [--day <date> | --days <n>] [--metric <key>]\n"
     "                                        print the readings (today by default)\n"
+    "healthbank day [--day <date>]           print a day as it is stored: by kind of data, record by record\n"
     "healthbank metrics [--all]              print the measures in use, or all the catalog knows\n"
+    "healthbank metrics type <key> <type>    say which kind of record a measure is a field of\n"
     "healthbank metrics forget <key>         take a learned measure with no readings out of the catalog\n"
     "healthbank edit <reading> [--] <value>  change a reading: \"81.9\", \"120/80\", \"180 lb\"\n"
     "healthbank confirm <reading>            say that a held reading is right\n"
@@ -65,7 +67,7 @@ const char *Usage =
     "<when> is local time: 2026-03-01T08:30, or 08:30 for today.\n"
     "An id may be cut to its first letters, as list prints it.\n"
     "--file <path> reads the text of add from a file, - from standard input.\n"
-    "list, metrics, add, reader, profile, context and status take --json.\n"
+    "list, day, metrics, add, reader, profile, context and status take --json.\n"
     "Errors go to stderr with exit code 1.\n";
 
 int fail(const QString &message) {
@@ -333,6 +335,62 @@ int command(QStringList args) {
         }
         if (json)
             out << QJsonDocument(QJsonObject{{"readings", array}, {"unread", unread}}).toJson(QJsonDocument::Compact) << "\n";
+        return 0;
+    }
+
+    if (name == "day") {
+        QDate date = QDate::currentDate();
+        if (!dayText.isEmpty()) {
+            date = QDate::fromString(dayText, "yyyy-MM-dd");
+            if (!date.isValid())
+                return fail(QString("%1 is not a date; write 2026-03-01").arg(dayText));
+        }
+        QList<Report::Line> lines;
+        QJsonObject day;
+        if (!Report::day(store, date, "en", QLocale::c(), &lines, &day, &error))
+            return fail(error);
+        if (json) {
+            out << QJsonDocument(day).toJson(QJsonDocument::Compact) << "\n";
+            return 0;
+        }
+        for (const Report::Line &line : lines) {
+            QString text = QString(line.indent * 2, ' ') + line.label;
+            if (!line.value.isEmpty())
+                text = text.leftJustified(30) + "  " + line.value;
+            if (!line.note.isEmpty())
+                text = text.leftJustified(52) + "  " + line.note;
+            out << text << "\n";
+        }
+        return 0;
+    }
+
+    if (name == "metrics" && rest.value(0) == "type") {
+        const int index = rest.size() == 3 ? Catalog::find(metrics, rest[1]) : -1;
+        if (rest.size() != 3)
+            return fail("Write: healthbank metrics type <key> <type>");
+        if (index < 0)
+            return fail(QString("No measure %1; healthbank metrics --all lists them").arg(rest[1]));
+        if (Catalog::type(rest[2]).key != rest[2]) {
+            QStringList keys;
+            for (const Catalog::Type &type : Catalog::types())
+                keys.append(type.key);
+            return fail(QString("No kind of record %1; there are: %2").arg(rest[2], keys.join(", ")));
+        }
+        metrics[index].type = rest[2];
+        if (!store.putMetrics({metrics[index]}, &error))
+            return fail(error);
+        // Its readings move to records of that kind.
+        QList<Reading> its;
+        if (!store.readings(QDateTime::fromMSecsSinceEpoch(0), QDateTime::currentDateTime().addYears(1), rest[1], &its, &error))
+            return fail(error);
+        QStringList entries;
+        for (const Reading &reading : its)
+            if (!entries.contains(reading.entry))
+                entries.append(reading.entry);
+        for (const QString &entry : entries)
+            if (!Catalog::refile(store, entry, &error))
+                return fail(error);
+        out << rest[1] << " is a field of " << rest[2] << "\n";
         return 0;
     }
 

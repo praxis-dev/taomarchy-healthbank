@@ -21,7 +21,8 @@ colors, wording and README shape.
   a program. The only code that sends data out.
 - `src/intake.*`: an entry from start to finish: saved, read locally or by
   the model, readings attached. The window and the commands both use it.
-- `src/report.*`: the health picture for another model (`context`).
+- `src/report.*`: the health picture for another model (`context`), and a
+  day by kind of data and record (`day`, the Structure view).
 - `src/backend.*`: the day, the measures and the history for the window.
 - `src/main.cpp`: the commands, and the window when there is no command.
 - `src/Main.qml`, `src/Mark.qml`: the window and the mark;
@@ -58,6 +59,12 @@ colors, wording and README shape.
   save (`raw` in `Metric`, `Reading`, `Entry`).
 - Rows are never removed, only marked `deleted`; every write sets `updated`,
   `rev` and `device`. A later sync depends on it.
+- Every reading is a field of a record (`Catalog::file`, at `Intake::finish`):
+  the readings of one entry of one kind, time, meal and source. The kinds
+  and their categories are `Catalog::types`. A reading with `span` `day` is
+  the total of its day: `Store::attach` marks the earlier one of the same
+  measure and source deleted, and `Catalog::days` takes such a total for the day up to its time
+  and adds only what was entered after it.
 - A value is stored in the unit of its measure (`Metric::unit`); the unit
   the user types is for display (`shown`).
 - Only the user's own choice sets a reader (`reader` command, the offer in

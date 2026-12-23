@@ -162,7 +162,11 @@ void Intake::finish(Entry entry, const Proposal &proposal, QList<Metric> metrics
         m_store->dropReadingsOf(entry.id, nullptr);
     entry.state = "read";
     entry.problem = dropped.isEmpty() ? QString() : QString("Not taken: %1").arg(dropped.join(", "));
-    if (!m_store->attach(entry, readings, changed, &error)) {
+    for (Reading &reading : readings)
+        if (!reading.time.isValid())
+            reading.time = entry.time;
+    const QList<Record> records = Catalog::file(&readings, metrics, whole.foods);
+    if (!m_store->attach(entry, readings, changed, &error, records)) {
         entry.state = "failed";
         entry.problem = error;
         m_store->attach(entry, {}, {}, nullptr);

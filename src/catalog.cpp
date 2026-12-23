@@ -229,7 +229,200 @@ bool Catalog::seed(Store &store, QString *error) {
     for (const Metric &metric : builtIn())
         if (find(have, metric.key) < 0)
             missing.append(metric);
-    return store.putMetrics(missing, error);
+    return store.putMetrics(missing, error) && fileOld(store, error);
+}
+
+bool Catalog::fileOld(Store &store, QString *error) {
+    // Everything, the first time. After that only the last days: what a
+    // window of an older version, still open, has written since.
+    const QDateTime since = store.filed() ? QDateTime::currentDateTime().addDays(-3) : QDateTime();
+    QList<Metric> metrics;
+    QList<Reading> old;
+    if (!store.metrics(&metrics, error) || !store.unfiled(since, &old, error))
+        return false;
+    if (old.isEmpty() && store.filed())
+        return true;
+    // Entry by entry, as they would have been filed when they were read.
+    QMap<QString, QList<Reading>> byEntry;
+    for (Reading reading : old) {
+        const int index = find(metrics, reading.metric);
+        if (index >= 0 && type(typeOf(metrics[index])).day)
+            reading.span = "day";
+        byEntry[reading.entry].append(reading);
+    }
+    QList<Record> records;
+    QList<Reading> filed;
+    for (auto it = byEntry.begin(); it != byEntry.end(); ++it) {
+        QList<Record> made = file(&it.value(), metrics);
+        for (Record &record : made)
+            record.entry = it.key();
+        records.append(made);
+        filed.append(it.value());
+    }
+    return store.file(records, filed, error);
+}
+
+bool Catalog::refile(Store &store, const QString &entryId, QString *error) {
+    QList<Metric> metrics;
+    QList<Reading> readings;
+    QList<Record> before;
+    if (!store.metrics(&metrics, error) || !store.readingsOf(entryId, &readings, error)
+        || !store.recordsOf(entryId, &before, error))
+        return false;
+    QList<Record> after = file(&readings, metrics);
+    for (Record &record : after)
+        for (const Record &old : before)
+            if (old.type == record.type && old.meal == record.meal && old.span == record.span && old.time == record.time)
+                record.items = old.items;
+    return store.refile(entryId, after, readings, error);
+}
+
+const QList<Catalog::Type> &Catalog::types() {
+    static const QList<Type> all = {
+        {"steps", "activity", "Steps", "Шаги", true},
+        {"exercise", "activity", "Exercise", "Тренировка"},
+        {"fitness", "activity", "Fitness", "Форма"},
+        {"nutrition", "food", "Nutrition", "Питание"},
+        {"water", "food", "Water", "Вода"},
+        {"caffeine", "food", "Caffeine", "Кофеин"},
+        {"alcohol", "food", "Alcohol", "Алкоголь"},
+        {"body_composition", "body", "Body composition", "Состав тела"},
+        {"blood_pressure", "heart", "Blood pressure", "Давление"},
+        {"heart_rate", "heart", "Heart rate", "Пульс"},
+        {"oxygen", "heart", "Blood oxygen", "Кислород в крови"},
+        {"breathing", "heart", "Breathing", "Дыхание"},
+        {"sleep", "sleep", "Sleep", "Сон"},
+        {"wellbeing", "wellbeing", "Wellbeing", "Самочувствие"},
+        {"blood_glucose", "medical", "Blood glucose", "Глюкоза"},
+        {"temperature", "medical", "Temperature", "Температура"},
+        {"lab", "medical", "Lab result", "Анализ"},
+        {"medication", "medical", "Medication", "Лекарство"},
+        {"symptom", "medical", "Symptom", "Симптом"},
+        {"note", "other", "Note", "Заметка"},
+        {"other", "other", "Other", "Другое"},
+    };
+    return all;
+}
+
+QStringList Catalog::categories() {
+    return {"activity", "food", "body", "heart", "sleep", "wellbeing", "medical", "other"};
+}
+
+QString Catalog::categoryName(const QString &category, const QString &language) {
+    static const QMap<QString, QPair<QString, QString>> names = {
+        {"activity", {"Activity", "Активность"}}, {"food", {"Food", "Еда"}}, {"body", {"Body", "Тело"}},
+        {"heart", {"Heart", "Сердце"}}, {"sleep", {"Sleep", "Сон"}}, {"wellbeing", {"Wellbeing", "Самочувствие"}},
+        {"medical", {"Medical", "Медицина"}}, {"other", {"Other", "Другое"}}};
+    const auto name = names.value(category, names.value("other"));
+    return language.startsWith("ru") ? name.second : name.first;
+}
+
+const Catalog::Type &Catalog::type(const QString &key) {
+    for (const Type &type : types())
+        if (type.key == key)
+            return type;
+    return types().last();
+}
+
+QString Catalog::typeName(const QString &key, const QString &language) {
+    const Type &found = type(key);
+    return language.startsWith("ru") ? found.russian : found.name;
+}
+
+QString Catalog::typeOf(const Metric &metric) {
+    static const QMap<QString, QString> usual = {
+        {"steps", "steps"}, {"exercise", "exercise"}, {"distance", "exercise"}, {"vo2max", "fitness"},
+        {"food", "nutrition"}, {"calories", "nutrition"}, {"protein", "nutrition"}, {"carbs", "nutrition"},
+        {"dietary_fat", "nutrition"}, {"water", "water"}, {"caffeine", "caffeine"}, {"alcohol", "alcohol"},
+        {"weight", "body_composition"}, {"body_fat", "body_composition"}, {"waist", "body_composition"},
+        {"height", "body_composition"}, {"blood_pressure", "blood_pressure"}, {"pulse", "heart_rate"},
+        {"hrv", "heart_rate"}, {"spo2", "oxygen"}, {"breathing", "breathing"}, {"sleep", "sleep"},
+        {"mood", "wellbeing"}, {"energy", "wellbeing"}, {"stress", "wellbeing"}, {"pain", "symptom"},
+        {"symptom", "symptom"}, {"medication", "medication"}, {"glucose", "blood_glucose"},
+        {"temperature", "temperature"}, {"cholesterol", "lab"}, {"note", "note"}};
+    if (!metric.type.isEmpty() && type(metric.type).key == metric.type)
+        return metric.type;
+    return usual.value(metric.key, "other");
+}
+
+QString Catalog::mealName(const QString &meal, const QString &language) {
+    static const QMap<QString, QPair<QString, QString>> names = {
+        {"breakfast", {"Breakfast", "Завтрак"}}, {"lunch", {"Lunch", "Обед"}}, {"dinner", {"Dinner", "Ужин"}},
+        {"snack", {"Snack", "Перекус"}}};
+    if (!names.contains(meal))
+        return {};
+    return language.startsWith("ru") ? names.value(meal).second : names.value(meal).first;
+}
+
+QString Catalog::mealAt(const QDateTime &time) {
+    const int hour = time.toLocalTime().time().hour();
+    return hour >= 4 && hour < 11 ? "breakfast" : hour >= 11 && hour < 16 ? "lunch"
+        : hour >= 16 && hour < 22 ? "dinner" : "snack";
+}
+
+QList<Record> Catalog::file(QList<Reading> *readings, const QList<Metric> &metrics, const QList<Proposal::Food> &foods) {
+    QList<Record> records;
+    QMap<QString, int> byKey;
+    const auto minute = [](const Reading &reading) { return reading.time.toMSecsSinceEpoch() / 60000; };
+    for (Reading &reading : *readings) {
+        const int index = find(metrics, reading.metric);
+        QString kind = index >= 0 ? typeOf(metrics[index]) : QString("other");
+        if (reading.metric == "pulse")
+            for (const Reading &other : *readings)
+                if (other.metric == "blood_pressure" && minute(other) == minute(reading) && other.source == reading.source)
+                    kind = "blood_pressure";
+        QString meal;
+        if (kind == "nutrition" && reading.span != "day")
+            meal = mealName(reading.meal, "en").isEmpty() ? mealAt(reading.time) : reading.meal;
+        const QString key = QStringList{kind, reading.span, QString::number(minute(reading)), meal, reading.source}.join('|');
+        if (!byKey.contains(key)) {
+            Record record;
+            record.id = Store::newId();
+            record.type = kind;
+            record.time = reading.time;
+            record.day = reading.time.toLocalTime().date().toString(Qt::ISODate);
+            record.span = reading.span;
+            record.meal = meal;
+            record.source = reading.source;
+            record.entry = reading.entry;
+            byKey[key] = records.size();
+            records.append(record);
+        }
+        reading.record = records[byKey[key]].id;
+        reading.meal = meal;
+    }
+    // Each food goes to its meal; to the first meal when it names none.
+    for (const Proposal::Food &food : foods) {
+        int target = -1;
+        for (int i = 0; i < records.size(); ++i) {
+            if (records[i].type != "nutrition")
+                continue;
+            if (target < 0)
+                target = i;
+            if (!food.meal.isEmpty() && records[i].meal == food.meal) {
+                target = i;
+                break;
+            }
+        }
+        // One that names no meal goes where the list of what was eaten
+        // names it.
+        if (food.meal.isEmpty())
+            for (const Reading &reading : *readings)
+                if (reading.metric == "food" && reading.text.contains(food.name, Qt::CaseInsensitive))
+                    for (int i = 0; i < records.size(); ++i)
+                        if (records[i].id == reading.record)
+                            target = i;
+        if (target < 0 || records[target].items.size() >= MaxItems)
+            continue;
+        QJsonObject item{{"name", food.name}};
+        if (!food.amount.isEmpty()) item["amount"] = food.amount;
+        if (std::isfinite(food.calories)) item["calories"] = food.calories;
+        if (std::isfinite(food.protein)) item["protein"] = food.protein;
+        if (std::isfinite(food.carbs)) item["carbs"] = food.carbs;
+        if (std::isfinite(food.fat)) item["fat"] = food.fat;
+        records[target].items.append(item);
+    }
+    return records;
 }
 
 int Catalog::find(const QList<Metric> &metrics, const QString &key) {
@@ -275,13 +468,17 @@ bool Catalog::readLocally(const QString &text, const QList<Metric> &metrics, Pro
 
 QJsonObject Catalog::schema() {
     const QJsonArray numberOrNull{"number", "null"};
+    QJsonArray typeKeys;
+    for (const Type &type : types())
+        typeKeys.append(type.key);
     const QJsonObject part{
         {"type", "object"}, {"additionalProperties", false}, {"required", QJsonArray{"name", "value"}},
         {"properties", QJsonObject{{"name", property("string", "Name of the part, as the catalog lists it")},
                                    {"value", property("number", "Its value")}}}};
     const QJsonObject reading{
         {"type", "object"}, {"additionalProperties", false},
-        {"required", QJsonArray{"metric", "value", "parts", "unit", "text", "time", "confidence", "phrase",
+        {"required", QJsonArray{"metric", "value", "parts", "unit", "text", "time", "confidence", "phrase", "span",
+                                "meal", "source",
                                 "estimated"}},
         {"properties", QJsonObject{
             {"metric", property("string", "Key of a measure of the catalog, or of one of new_metrics")},
@@ -293,11 +490,17 @@ QJsonObject Catalog::schema() {
             {"time", property("string", "Local time as YYYY-MM-DDTHH:MM when the entry gives one; else empty")},
             {"confidence", property("number", "0 to 1: how sure you are that this is what was meant")},
             {"phrase", property("string", "The user's own short words for this measure, lower case; else empty")},
+            {"span", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"moment", "day"}},
+                                 {"description", "day when the value is the total of the whole day; else moment"}}},
+            {"meal", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"", "breakfast", "lunch", "dinner", "snack"}},
+                                 {"description", "Of food and its nutrients: the meal, when the entry says; else empty"}}},
+            {"source", property("string", "The device or app the entry says the value comes from, lower case; "
+                                          "else empty")},
             {"estimated", property("boolean", "True when you worked the value out from the food named in the "
                                               "entry; false when the entry states it")}}}};
     const QJsonObject metric{
         {"type", "object"}, {"additionalProperties", false},
-        {"required", QJsonArray{"key", "name", "kind", "unit", "min", "max", "daily", "aliases"}},
+        {"required", QJsonArray{"key", "name", "kind", "unit", "min", "max", "daily", "aliases", "type"}},
         {"properties", QJsonObject{
             {"key", property("string", "Lower case letters, digits and underscores, starts with a letter")},
             {"name", property("string", "Short name in English")},
@@ -306,12 +509,27 @@ QJsonObject Catalog::schema() {
             {"min", property(numberOrNull, "Lowest plausible value in that unit, or null")},
             {"max", property(numberOrNull, "Highest plausible value in that unit, or null")},
             {"daily", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"last", "average", "total"}}}},
-            {"aliases", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}}}}}};
+            {"aliases", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}}},
+            {"type", QJsonObject{{"type", "string"}, {"enum", typeKeys},
+                                 {"description", "The kind of record the measure is a field of"}}}}}};
+    const QJsonObject food{
+        {"type", "object"}, {"additionalProperties", false},
+        {"required", QJsonArray{"name", "amount", "meal", "calories", "protein", "carbs", "fat"}},
+        {"properties", QJsonObject{
+            {"name", property("string", "The food or drink")},
+            {"amount", property("string", "How much, as the entry says or the usual serving you took: 200 g")},
+            {"meal", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"", "breakfast", "lunch", "dinner", "snack"}}}},
+            {"calories", property(numberOrNull, "kcal in that amount")},
+            {"protein", property(numberOrNull, "g")},
+            {"carbs", property(numberOrNull, "g")},
+            {"fat", property(numberOrNull, "g")}}}};
     return QJsonObject{
         {"type", "object"}, {"additionalProperties", false},
-        {"required", QJsonArray{"readings", "new_metrics", "note"}},
+        {"required", QJsonArray{"readings", "foods", "new_metrics", "note"}},
         {"properties", QJsonObject{
             {"readings", QJsonObject{{"type", "array"}, {"items", reading}}},
+            {"foods", QJsonObject{{"type", "array"}, {"items", food},
+                                  {"description", "Every food and drink of the entry, one by one; else empty"}}},
             {"new_metrics", QJsonObject{{"type", "array"}, {"items", metric}}},
             {"note", property("string", "What the entry says that is not a measure; else empty")}}}};
 }
@@ -364,6 +582,9 @@ bool Catalog::parseProposal(const QByteArray &json, Proposal *proposal, QString 
                 metric.aliases.append(words);
         }
         metric.origin = "learned";
+        const QString kind = object.value("type").toString();
+        if (type(kind).key == kind)
+            metric.type = kind;
         result.newMetrics.append(metric);
     }
     for (const auto &value : readings) {
@@ -379,6 +600,12 @@ bool Catalog::parseProposal(const QByteArray &json, Proposal *proposal, QString 
         if (!estimated.isBool() && !estimated.isNull() && !estimated.isUndefined())
             return bad("estimated of a reading");
         item.estimated = estimated.toBool();
+        if (!isText(object.value("span")) || !isText(object.value("meal")) || !isText(object.value("source")))
+            return bad("span, meal or source of a reading");
+        const QString span = object.value("span").toString();
+        item.span = span == "day" || span == "moment" ? span : QString();
+        item.meal = mealName(object.value("meal").toString(), "en").isEmpty() ? QString() : object.value("meal").toString();
+        item.source = lower(object.value("source").toString()).left(40);
         item.hasValue = object.value("value").isDouble();
         item.value = object.value("value").toDouble();
         item.unit = Store::cleanLine(object.value("unit").toString(), 20);
@@ -401,6 +628,31 @@ bool Catalog::parseProposal(const QByteArray &json, Proposal *proposal, QString 
             return bad("parts of a reading");
         }
         result.items.append(item);
+    }
+    const QJsonValue foods = root.value("foods");
+    if (!foods.isArray() && !foods.isNull() && !foods.isUndefined())
+        return bad("foods");
+    if (foods.toArray().size() > MaxItems)
+        return bad("too many foods");
+    for (const auto &value : foods.toArray()) {
+        const QJsonObject object = value.toObject();
+        Proposal::Food food;
+        food.name = Store::cleanLine(object.value("name").toString(), 80);
+        if (!value.isObject() || food.name.isEmpty() || !isText(object.value("amount")) || !isText(object.value("meal"))
+            || !isNumber(object.value("calories")) || !isNumber(object.value("protein"))
+            || !isNumber(object.value("carbs")) || !isNumber(object.value("fat")))
+            return bad("a food");
+        food.amount = Store::cleanLine(object.value("amount").toString(), 40);
+        food.meal = mealName(object.value("meal").toString(), "en").isEmpty() ? QString() : object.value("meal").toString();
+        const auto amount = [&](const char *name) {
+            const QJsonValue number = object.value(QLatin1String(name));
+            return number.isDouble() && number.toDouble() >= 0 && number.toDouble() < 100000 ? number.toDouble() : qQNaN();
+        };
+        food.calories = amount("calories");
+        food.protein = amount("protein");
+        food.carbs = amount("carbs");
+        food.fat = amount("fat");
+        result.foods.append(food);
     }
     *proposal = result;
     return true;
@@ -454,6 +706,12 @@ void Catalog::apply(const Proposal &proposal, QList<Metric> *metrics, const QDat
         reading.confidence = item.confidence;
         reading.held = item.confidence < Unsure;
         reading.estimated = item.estimated && metric.kind != "text";
+        reading.span = !item.span.isEmpty() ? item.span : type(typeOf(metric)).day ? "day" : "moment";
+        if (metric.kind == "text")
+            reading.span = "moment";
+        reading.meal = item.meal;
+        if (!item.source.isEmpty())
+            reading.source = item.source;
         // A time from the entry is taken when it is not in the future.
         reading.time = item.time.isValid() && item.time <= entryTime.addSecs(3600) ? item.time : entryTime;
 
@@ -677,8 +935,17 @@ QList<Catalog::Day> Catalog::days(const Metric &metric, const QList<Reading> &re
             day.reading.metric = metric.key;
             day.reading.unit = metric.unit;
             day.reading.time = it.value().last().time;
+            // A total given for the day holds all of the day up to then:
+            // what was entered before it is part of it, what comes after
+            // is added.
+            QDateTime upTo;
+            if (metric.daily == "total")
+                for (const Reading &reading : it.value())
+                    if (reading.span == "day" && (!upTo.isValid() || reading.time > upTo))
+                        upTo = reading.time;
             for (const Reading &reading : it.value())
-                addInto(metric, &day.reading, reading);
+                if (!upTo.isValid() || reading.span == "day" || reading.time > upTo)
+                    addInto(metric, &day.reading, reading);
             if (metric.daily == "average")
                 divide(metric, &day.reading, day.count);
         }

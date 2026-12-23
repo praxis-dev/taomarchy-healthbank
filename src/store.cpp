@@ -105,6 +105,9 @@ const char *Schema =
     "CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, doc TEXT NOT NULL, updated INTEGER NOT NULL,"
     " rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, device TEXT,"
     " time INTEGER NOT NULL, metric TEXT NOT NULL, entry TEXT);"
+    "CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, doc TEXT NOT NULL, updated INTEGER NOT NULL,"
+    " rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, device TEXT,"
+    " time INTEGER NOT NULL, type TEXT NOT NULL, entry TEXT);"
     "CREATE TABLE IF NOT EXISTS profile(id TEXT PRIMARY KEY, doc TEXT NOT NULL, updated INTEGER NOT NULL,"
     " rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, device TEXT);"
     "CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, doc TEXT NOT NULL, updated INTEGER NOT NULL,"
@@ -117,7 +120,9 @@ const char *Schema =
     "CREATE INDEX IF NOT EXISTS readings_time ON readings(time);"
     "CREATE INDEX IF NOT EXISTS readings_metric ON readings(metric, time);"
     "CREATE INDEX IF NOT EXISTS readings_entry ON readings(entry);"
-    "CREATE INDEX IF NOT EXISTS entries_time ON entries(time);";
+    "CREATE INDEX IF NOT EXISTS entries_time ON entries(time);"
+    "CREATE INDEX IF NOT EXISTS records_time ON records(time);"
+    "CREATE INDEX IF NOT EXISTS records_entry ON records(entry);";
 
 bool documentTable(const QString &table) {
     return table == "profile" || table == "settings" || table == "examples";
@@ -140,6 +145,7 @@ QJsonObject Metric::toJson() const {
     object["daily"] = daily;
     object["origin"] = origin;
     object["uses"] = uses;
+    if (!type.isEmpty()) object["type"] = type; else object.remove("type");
     return object;
 }
 
@@ -160,6 +166,7 @@ Metric Metric::fromJson(const QJsonObject &object) {
     metric.daily = object.value("daily").toString("last");
     metric.origin = object.value("origin").toString("learned");
     metric.uses = object.value("uses").toInt();
+    metric.type = object.value("type").toString();
     return metric;
 }
 
@@ -220,6 +227,9 @@ QJsonObject Reading::toJson() const {
     object["confidence"] = confidence;
     object["held"] = held;
     if (estimated) object["estimated"] = true; else object.remove("estimated");
+    if (!record.isEmpty()) object["record"] = record; else object.remove("record");
+    if (span == "day") object["span"] = span; else object.remove("span");
+    if (!meal.isEmpty()) object["meal"] = meal; else object.remove("meal");
     return object;
 }
 
@@ -240,7 +250,39 @@ Reading Reading::fromJson(const QJsonObject &object) {
     reading.confidence = object.value("confidence").toDouble(1);
     reading.held = object.value("held").toBool();
     reading.estimated = object.value("estimated").toBool();
+    reading.record = object.value("record").toString();
+    reading.span = object.value("span").toString() == "day" ? "day" : "moment";
+    reading.meal = Store::cleanLine(object.value("meal").toString(), 20);
     return reading;
+}
+
+QJsonObject Record::toJson() const {
+    QJsonObject object = raw;
+    object["id"] = id;
+    object["type"] = type;
+    object["day"] = day;
+    object["time"] = stamp(time);
+    object["span"] = span;
+    if (!meal.isEmpty()) object["meal"] = meal; else object.remove("meal");
+    object["source"] = source;
+    object["entry"] = entry;
+    if (!items.isEmpty()) object["items"] = items; else object.remove("items");
+    return object;
+}
+
+Record Record::fromJson(const QJsonObject &object) {
+    Record record;
+    record.raw = object;
+    record.id = object.value("id").toString();
+    record.type = object.value("type").toString();
+    record.day = object.value("day").toString();
+    record.time = fromStamp(object.value("time"));
+    record.span = object.value("span").toString() == "day" ? "day" : "moment";
+    record.meal = Store::cleanLine(object.value("meal").toString(), 20);
+    record.source = Store::cleanLine(object.value("source").toString("manual"), 40);
+    record.entry = object.value("entry").toString();
+    record.items = object.value("items").toArray();
+    return record;
 }
 
 QJsonObject Entry::toJson() const {
@@ -424,6 +466,10 @@ bool Store::putRow(const QString &table, const QString &id, const QJsonObject &d
         extra = ", time, metric, entry";
         values = ", ?5, ?6, ?7";
         update = ", time = excluded.time, metric = excluded.metric, entry = excluded.entry";
+    } else if (table == "records") {
+        extra = ", time, type, entry";
+        values = ", ?5, ?6, ?7";
+        update = ", time = excluded.time, type = excluded.type, entry = excluded.entry";
     } else if (table == "entries") {
         extra = ", time";
         values = ", ?5";
@@ -438,6 +484,8 @@ bool Store::putRow(const QString &table, const QString &id, const QJsonObject &d
         statement.whole(5, fromStamp(document.value("time")).toMSecsSinceEpoch());
     if (table == "readings")
         statement.text(6, document.value("metric").toString()).text(7, document.value("entry").toString());
+    if (table == "records")
+        statement.text(6, document.value("type").toString()).text(7, document.value("entry").toString());
     return statement.run() || fail(error, statement.problem());
 }
 
@@ -583,6 +631,83 @@ bool Store::readingsOf(const QString &entryId, QList<Reading> *readings, QString
     return statement.ok() || fail(error, statement.problem());
 }
 
+bool Store::records(const QDateTime &from, const QDateTime &to, QList<Record> *records, QString *error) {
+    if (!ready(error))
+        return false;
+    records->clear();
+    Statement statement(m_db, "SELECT doc FROM records WHERE deleted = 0 AND time >= ?1 AND time < ?2"
+                              " ORDER BY time, rowid;");
+    statement.whole(1, from.toMSecsSinceEpoch()).whole(2, to.toMSecsSinceEpoch());
+    while (statement.next())
+        records->append(Record::fromJson(statement.objectAt(0)));
+    return statement.ok() || fail(error, statement.problem());
+}
+
+bool Store::recordsOf(const QString &entryId, QList<Record> *records, QString *error) {
+    if (!ready(error))
+        return false;
+    records->clear();
+    Statement statement(m_db, "SELECT doc FROM records WHERE deleted = 0 AND entry = ?1 ORDER BY time, rowid;");
+    statement.text(1, entryId);
+    while (statement.next())
+        records->append(Record::fromJson(statement.objectAt(0)));
+    return statement.ok() || fail(error, statement.problem());
+}
+
+bool Store::refile(const QString &entryId, const QList<Record> &records, const QList<Reading> &readings,
+                   QString *error) {
+    return transaction([&](QString *problem) {
+        Statement statement(m_db, "UPDATE records SET deleted = 1, updated = ?1, rev = rev + 1, device = ?2"
+                                  " WHERE entry = ?3 AND deleted = 0;");
+        statement.whole(1, QDateTime::currentMSecsSinceEpoch()).text(2, m_device).text(3, entryId);
+        if (!statement.run())
+            return fail(problem, statement.problem());
+        for (Record record : records) {
+            record.entry = entryId;
+            if (!putRow("records", record.id, record.toJson(), problem))
+                return false;
+        }
+        for (const Reading &reading : readings)
+            if (!putRow("readings", reading.id, reading.toJson(), problem))
+                return false;
+        return true;
+    }, error);
+}
+
+bool Store::filed() {
+    if (!ready(nullptr))
+        return false;
+    Statement done(m_db, "SELECT value FROM local WHERE key = 'filed';");
+    return done.next();
+}
+
+bool Store::unfiled(const QDateTime &since, QList<Reading> *readings, QString *error) {
+    if (!ready(error))
+        return false;
+    readings->clear();
+    Statement statement(m_db, "SELECT doc FROM readings WHERE deleted = 0 AND time >= ?1 ORDER BY time, rowid;");
+    statement.whole(1, since.isValid() ? since.toMSecsSinceEpoch() : 0);
+    while (statement.next()) {
+        const Reading reading = Reading::fromJson(statement.objectAt(0));
+        if (reading.record.isEmpty())
+            readings->append(reading);
+    }
+    return statement.ok() || fail(error, statement.problem());
+}
+
+bool Store::file(const QList<Record> &records, const QList<Reading> &readings, QString *error) {
+    return transaction([&](QString *problem) {
+        for (const Record &record : records)
+            if (!putRow("records", record.id, record.toJson(), problem))
+                return false;
+        for (const Reading &reading : readings)
+            if (!putRow("readings", reading.id, reading.toJson(), problem))
+                return false;
+        // Asked once: every later reading is filed as it is made.
+        return exec("INSERT OR REPLACE INTO local(key, value) VALUES('filed', '1');", problem);
+    }, error);
+}
+
 bool Store::addEntry(Entry *entry, const QByteArray &image, QString *error) {
     if (image.size() > MaxImage)
         return fail(error, "The picture is too large");
@@ -601,17 +726,42 @@ bool Store::addEntry(Entry *entry, const QByteArray &image, QString *error) {
     }, error);
 }
 
-bool Store::attach(const Entry &entry, const QList<Reading> &readings, const QList<Metric> &changed, QString *error) {
+bool Store::attach(const Entry &entry, const QList<Reading> &readings, const QList<Metric> &changed, QString *error,
+                   const QList<Record> &records) {
     return transaction([&](QString *problem) {
         for (const Metric &metric : changed)
             if (!putRow("metrics", metric.key, metric.toJson(), problem))
                 return false;
+        for (Record record : records) {
+            record.entry = entry.id;
+            if (!putRow("records", record.id, record.toJson(), problem))
+                return false;
+        }
         for (Reading reading : readings) {
             if (reading.id.isEmpty())
                 reading.id = newId();
             reading.entry = entry.id;
             if (!reading.time.isValid())
                 reading.time = entry.time;
+            if (reading.span == "day") {
+                // The total of a day, given again: the earlier one goes.
+                const QDate day = reading.time.toLocalTime().date();
+                QStringList earlier;
+                {
+                    Statement statement(m_db, "SELECT doc FROM readings WHERE deleted = 0 AND metric = ?1"
+                                              " AND time >= ?2 AND time < ?3 AND entry != ?4;");
+                    statement.text(1, reading.metric).whole(2, QDateTime(day, QTime(0, 0)).toMSecsSinceEpoch())
+                        .whole(3, QDateTime(day.addDays(1), QTime(0, 0)).toMSecsSinceEpoch()).text(4, entry.id);
+                    while (statement.next()) {
+                        const Reading other = Reading::fromJson(statement.objectAt(0));
+                        if (other.span == "day" && other.source == reading.source)
+                            earlier.append(other.id);
+                    }
+                }
+                for (const QString &id : earlier)
+                    if (!mark("readings", id, true, problem))
+                        return false;
+            }
             if (!putRow("readings", reading.id, reading.toJson(), problem))
                 return false;
         }
@@ -646,10 +796,15 @@ bool Store::removeReading(const QString &id, QString *error) {
 
 bool Store::dropReadingsOf(const QString &entryId, QString *error) {
     return transaction([&](QString *problem) {
-        Statement statement(m_db, "UPDATE readings SET deleted = 1, updated = ?1, rev = rev + 1, device = ?2"
-                                  " WHERE entry = ?3 AND deleted = 0;");
-        statement.whole(1, QDateTime::currentMSecsSinceEpoch()).text(2, m_device).text(3, entryId);
-        return statement.run() || fail(problem, statement.problem());
+        for (const char *table : {"readings", "records"}) {
+            const QByteArray sql = QByteArray("UPDATE ") + table + " SET deleted = 1, updated = ?1, rev = rev + 1,"
+                " device = ?2 WHERE entry = ?3 AND deleted = 0;";
+            Statement statement(m_db, sql.constData());
+            statement.whole(1, QDateTime::currentMSecsSinceEpoch()).text(2, m_device).text(3, entryId);
+            if (!statement.run())
+                return fail(problem, statement.problem());
+        }
+        return true;
     }, error);
 }
 
@@ -754,7 +909,7 @@ bool Store::exportAll(bool withImages, QJsonObject *all, QString *error) {
         return false;
     QJsonObject result{{"format", "healthbank-export"}, {"version", SchemaVersion},
                        {"exported", stamp(QDateTime::currentDateTime())}};
-    for (const char *table : {"metrics", "entries", "readings", "profile", "settings", "examples"}) {
+    for (const char *table : {"metrics", "entries", "records", "readings", "profile", "settings", "examples"}) {
         const bool images = withImages && QByteArray(table) == "entries";
         const QByteArray sql = QByteArray("SELECT id, doc, updated, rev") + (images ? ", image" : "") + " FROM "
             + table + " WHERE deleted = 0 ORDER BY " + (QByteArray(table) == "metrics" ? "id" : "updated, rowid")

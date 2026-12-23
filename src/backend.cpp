@@ -16,6 +16,7 @@
 
 #include "catalog.h"
 #include "reader.h"
+#include "report.h"
 
 namespace {
 const double MinZoom = 0.7, MaxZoom = 2.5;
@@ -126,31 +127,9 @@ void Backend::reload() {
     m_entries.clear();
     m_readings.clear();
     m_structure.clear();
-    QList<Reading> stored;
-    QVariantList tree;
-    const auto row = [](int indent, const QString &label, const QString &value, const QString &note, bool head) {
-        return QVariantMap{{"indent", indent}, {"label", label}, {"value", value}, {"note", note}, {"head", head}};
-    };
     for (const Entry &entry : entries) {
         QList<Reading> its;
         m_store.readingsOf(entry.id, &its, nullptr);
-        stored.append(its);
-        tree.append(row(1, "entry", entry.kind == "image" ? QString() : entry.text,
-                        QString("time %1 · kind %2 · state %3 · reader %4")
-                            .arg(entry.time.toLocalTime().toString("HH:mm"), entry.kind, entry.state,
-                                 entry.reader.isEmpty() ? QString("-") : entry.reader), true));
-        for (const Reading &reading : its) {
-            const int index = Catalog::find(m_metrics, reading.metric);
-            if (index < 0)
-                continue;
-            QString note = QString("source %1 · confidence %2").arg(reading.source, QString::number(reading.confidence, 'g', 2));
-            if (reading.estimated)
-                note += " · estimated";
-            if (reading.held)
-                note += " · held";
-            note += " · id " + reading.id.left(8);
-            tree.append(row(2, reading.metric, Catalog::format(m_metrics[index], reading, m_locale), note, false));
-        }
         m_entries.append(QVariantMap{{"id", entry.id}, {"time", entry.time.toMSecsSinceEpoch()}, {"kind", entry.kind},
                                      {"text", entry.text}, {"state", entry.state}, {"problem", entry.problem},
                                      {"reader", entry.reader}, {"count", int(its.size())}});
@@ -169,22 +148,12 @@ void Backend::reload() {
         }
     }
 
-    // The day as it is stored: what it adds up to, then what it holds.
-    m_structure.append(row(0, "day", m_day.toString(Qt::ISODate),
-                           QString("entries %1 · readings %2").arg(entries.size()).arg(stored.size()), true));
-    if (!stored.isEmpty()) {
-        m_structure.append(row(1, "totals", {}, {}, true));
-        for (const Metric &metric : m_metrics) {
-            if (metric.kind == "text")
-                continue;
-            const QList<Catalog::Day> perDay = Catalog::days(metric, stored);
-            if (perDay.isEmpty())
-                continue;
-            m_structure.append(row(2, metric.key, Catalog::format(metric, perDay.last().reading, m_locale),
-                                   QString("daily %1 · readings %2").arg(metric.daily).arg(perDay.last().count), false));
-        }
-    }
-    m_structure.append(tree);
+    // The day as it is stored: by kind of data, record by record.
+    QList<Report::Line> lines;
+    Report::day(m_store, m_day, m_language, m_locale, &lines, nullptr, nullptr);
+    for (const Report::Line &line : lines)
+        m_structure.append(QVariantMap{{"indent", line.indent}, {"label", line.label}, {"value", line.value},
+                                       {"note", line.note}, {"head", line.head}});
 
     // The days that hold anything, newest first.
     m_days.clear();
