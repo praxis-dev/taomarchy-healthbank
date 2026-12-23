@@ -37,6 +37,7 @@ const char *Usage =
     "healthbank list [--day <date> | --days <n>] [--metric <key>]\n"
     "                                        print the readings (today by default)\n"
     "healthbank metrics [--all]              print the measures in use, or all the catalog knows\n"
+    "healthbank metrics forget <key>         take a learned measure with no readings out of the catalog\n"
     "healthbank edit <reading> [--] <value>  change a reading: \"81.9\", \"120/80\", \"180 lb\"\n"
     "healthbank confirm <reading>            say that a held reading is right\n"
     "healthbank delete <id>                  delete a reading, or an entry with its readings\n"
@@ -141,7 +142,8 @@ QJsonObject publicReading(const Reading &reading, const QList<Metric> &metrics) 
 QString readingLine(const Reading &reading, const QList<Metric> &metrics) {
     const int index = Catalog::find(metrics, reading.metric);
     const QString name = index >= 0 ? metrics[index].name : reading.metric;
-    const QString value = index >= 0 ? Catalog::format(metrics[index], reading) : QString();
+    const QString value = index >= 0
+        ? (reading.estimated ? QString("≈ ") : QString()) + Catalog::format(metrics[index], reading) : QString();
     return QString("%1  %2  %3  %4%5").arg(shortId(reading.id), reading.time.toLocalTime().toString("yyyy-MM-dd HH:mm"),
         name.leftJustified(18), value, reading.held ? "  (held: confirm or edit)" : "");
 }
@@ -328,6 +330,15 @@ int command(QStringList args) {
         }
         if (json)
             out << QJsonDocument(QJsonObject{{"readings", array}, {"unread", unread}}).toJson(QJsonDocument::Compact) << "\n";
+        return 0;
+    }
+
+    if (name == "metrics" && rest.value(0) == "forget") {
+        if (rest.size() != 2)
+            return fail("Write: healthbank metrics forget <key>");
+        if (!store.forgetMetric(rest[1], &error))
+            return fail(error);
+        out << "Forgotten: " << rest[1] << "\n";
         return 0;
     }
 

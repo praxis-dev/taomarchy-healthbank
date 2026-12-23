@@ -137,7 +137,8 @@ void Backend::reload() {
                 continue;
             m_readings.append(QVariantMap{
                 {"id", reading.id}, {"entry", entry.id}, {"name", m_metrics[index].nameIn(m_language)},
-                {"value", Catalog::format(m_metrics[index], reading, m_locale)}, {"held", reading.held},
+                {"value", (reading.estimated ? QString("≈ ") : QString()) + Catalog::format(m_metrics[index], reading, m_locale)},
+                {"held", reading.held}, {"estimated", reading.estimated},
                 {"note", reading.note}, {"time", reading.time.toMSecsSinceEpoch()}, {"first", first},
                 {"key", reading.metric}});
             first = false;

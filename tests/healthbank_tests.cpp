@@ -352,6 +352,90 @@ private slots:
         QCOMPARE(readings[0].value, 90.0);
     }
 
+    void foodGetsItsMacrosFromTheReader()
+    {
+        QTemporaryDir dir;
+        MemoryKeyring keyring;
+        Store store(dir.filePath("health"), &keyring);
+        QString error;
+        QVERIFY(store.open(&error) && Catalog::seed(store, &error));
+        useReader(store, dir, R"j({"readings":[
+  {"metric":"food","value":null,"parts":[],"unit":"","text":"oat porridge 300 g (210 kcal), apple (95 kcal)","time":"","confidence":0.9,"phrase":"","estimated":false},
+  {"metric":"calories","value":305,"parts":[],"unit":"kcal","text":"","time":"","confidence":0.8,"phrase":"","estimated":true},
+  {"metric":"protein","value":8,"parts":[],"unit":"g","text":"","time":"","confidence":0.8,"phrase":"","estimated":true},
+  {"metric":"carbs","value":62,"parts":[],"unit":"g","text":"","time":"","confidence":0.8,"phrase":"","estimated":true},
+  {"metric":"dietary_fat","value":4,"parts":[],"unit":"g","text":"","time":"","confidence":0.8,"phrase":"","estimated":true}],
+ "new_metrics":[],"note":""})j");
+
+        // A line that names food is never read without the model, even
+        // when it starts with the words of the food measure.
+        Intake intake(&store);
+        const QString id = intake.add("ate oat porridge and an apple", "text", {}, {}, &error);
+        QVERIFY2(!id.isEmpty(), qPrintable(error));
+        QCOMPARE(intake.running(), 1);
+        intake.wait();
+        const QByteArray prompt = read(dir.filePath("reader.sh.prompt"));
+        QVERIFY(prompt.contains("Food and drink") && prompt.contains("dietary_fat | Dietary fat"));
+
+        QList<Reading> readings;
+        QVERIFY(store.readingsOf(id, &readings, &error));
+        QCOMPARE(readings.size(), 5);
+        QCOMPARE(readings[0].metric, QString("food"));
+        QVERIFY(!readings[0].estimated);
+        QCOMPARE(readings[1].value, 305.0);
+        QVERIFY(readings[1].estimated && !readings[1].held);
+        // The estimate is kept in the stored row and marked where it is shown.
+        Reading stored;
+        QVERIFY(store.reading(readings[1].id, &stored, &error));
+        QVERIFY(stored.estimated && stored.toJson().value("estimated").toBool());
+
+        // A second meal adds to the day.
+        intake.add("ate the same again", "text", {}, {}, &error);
+        intake.wait();
+        QList<Metric> metrics;
+        QList<Reading> ofDay;
+        const QDateTime now = QDateTime::currentDateTime();
+        QVERIFY(store.metrics(&metrics, &error) && store.readings(now.addDays(-1), now.addDays(1), "calories", &ofDay, &error));
+        const QList<Catalog::Day> days = Catalog::days(metrics[Catalog::find(metrics, "calories")], ofDay);
+        QCOMPARE(days.last().reading.value, 610.0);
+
+        // A value the user types over an estimate is theirs.
+        QVERIFY2(intake.correct(readings[1].id, "320", &error), qPrintable(error));
+        QVERIFY(store.reading(readings[1].id, &stored, &error));
+        QVERIFY(!stored.estimated && !stored.toJson().contains("estimated"));
+
+        // Stated nutrients are still read on the machine.
+        useReader(store, dir, "this reader must not be asked");
+        const QString plain = intake.add("calories 500, protein 30, carbs 40", "text", {}, {}, &error);
+        QCOMPARE(intake.running(), 0);
+        QVERIFY(store.readingsOf(plain, &readings, &error));
+        QCOMPARE(readings.size(), 3);
+        QVERIFY(!readings[0].estimated);
+    }
+
+    void aLearnedMeasureCanBeForgotten()
+    {
+        QTemporaryDir dir;
+        MemoryKeyring keyring;
+        Store store(dir.filePath("health"), &keyring);
+        QString error;
+        QVERIFY(store.open(&error) && Catalog::seed(store, &error));
+        useReader(store, dir, Answer);
+        Intake intake(&store);
+        const QString id = intake.add("iron stores came back at 84, pressure 124 over 81", "text", {}, {}, &error);
+        intake.wait();
+
+        QVERIFY(!store.forgetMetric("weight", &error));
+        QVERIFY(!store.forgetMetric("no_such", &error));
+        // Not while it has readings.
+        QVERIFY(!store.forgetMetric("ferritin", &error));
+        QVERIFY(store.removeEntry(id, &error));
+        QVERIFY2(store.forgetMetric("ferritin", &error), qPrintable(error));
+        QList<Metric> metrics;
+        QVERIFY(store.metrics(&metrics, &error));
+        QVERIFY(Catalog::find(metrics, "ferritin") < 0);
+    }
+
     void aBadAnswerLeavesTheEntryForLater()
     {
         QTemporaryDir dir;

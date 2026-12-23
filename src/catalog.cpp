@@ -108,7 +108,8 @@ bool segment(const QString &text, const QList<Metric> &metrics, Proposal::Item *
     const QString low = text.toLower();
     int best = -1, length = 0;
     for (int i = 0; i < metrics.size(); ++i) {
-        if (metrics[i].kind != "text")
+        // What was eaten goes to the reader, which works out its macros.
+        if (metrics[i].kind != "text" || metrics[i].key == "food")
             continue;
         QStringList names = metrics[i].aliases;
         names << metrics[i].key << metrics[i].name.toLower();
@@ -187,6 +188,11 @@ QList<Metric> Catalog::builtIn() {
         make("calories", "Calories", "Калории", "number", "kcal", {}, {"calories", "kcal", "калории", "ккал"}, 0,
              15000, "total"),
         make("protein", "Protein", "Белок", "number", "g", {}, {"protein", "белок", "белка"}, 0, 1000, "total"),
+        make("carbs", "Carbohydrates", "Углеводы", "number", "g", {},
+             {"carbs", "carbohydrates", "углеводы", "углеводов"}, 0, 2000, "total"),
+        make("dietary_fat", "Dietary fat", "Жиры", "number", "g", {}, {"dietary fat", "fats", "жиры", "жиров"}, 0,
+             1000, "total"),
+        make("food", "Food", "Еда", "text", "", {}, {"food", "ate", "meal", "еда", "съел", "съела"}, none, none),
         make("body_fat", "Body fat", "Жир в теле", "number", "%", {}, {"body fat", "fat", "жир"}, 1, 75),
         make("waist", "Waist", "Талия", "number", "cm", {{"in", 2.54, 0}}, {"waist", "талия"}, 30, 250),
         make("height", "Height", "Рост", "number", "cm", {{"in", 2.54, 0}, {"m", 100, 0}}, {"height", "рост"}, 30,
@@ -275,7 +281,8 @@ QJsonObject Catalog::schema() {
                                    {"value", property("number", "Its value")}}}};
     const QJsonObject reading{
         {"type", "object"}, {"additionalProperties", false},
-        {"required", QJsonArray{"metric", "value", "parts", "unit", "text", "time", "confidence", "phrase"}},
+        {"required", QJsonArray{"metric", "value", "parts", "unit", "text", "time", "confidence", "phrase",
+                                "estimated"}},
         {"properties", QJsonObject{
             {"metric", property("string", "Key of a measure of the catalog, or of one of new_metrics")},
             {"value", property(numberOrNull, "The number; null for a compound or a text measure")},
@@ -285,7 +292,9 @@ QJsonObject Catalog::schema() {
             {"text", property("string", "The words of a text measure; empty otherwise")},
             {"time", property("string", "Local time as YYYY-MM-DDTHH:MM when the entry gives one; else empty")},
             {"confidence", property("number", "0 to 1: how sure you are that this is what was meant")},
-            {"phrase", property("string", "The user's own short words for this measure, lower case; else empty")}}}};
+            {"phrase", property("string", "The user's own short words for this measure, lower case; else empty")},
+            {"estimated", property("boolean", "True when you worked the value out from the food named in the "
+                                              "entry; false when the entry states it")}}}};
     const QJsonObject metric{
         {"type", "object"}, {"additionalProperties", false},
         {"required", QJsonArray{"key", "name", "kind", "unit", "min", "max", "daily", "aliases"}},
@@ -366,6 +375,10 @@ bool Catalog::parseProposal(const QByteArray &json, Proposal *proposal, QString 
         if (!isNumber(object.value("value")) || !isText(object.value("unit")) || !isText(object.value("text"))
             || !isText(object.value("time")) || !isText(object.value("phrase")) || !isNumber(object.value("confidence")))
             return bad("a reading");
+        const QJsonValue estimated = object.value("estimated");
+        if (!estimated.isBool() && !estimated.isNull() && !estimated.isUndefined())
+            return bad("estimated of a reading");
+        item.estimated = estimated.toBool();
         item.hasValue = object.value("value").isDouble();
         item.value = object.value("value").toDouble();
         item.unit = Store::cleanLine(object.value("unit").toString(), 20);
@@ -440,6 +453,7 @@ void Catalog::apply(const Proposal &proposal, QList<Metric> *metrics, const QDat
         reading.unit = metric.unit;
         reading.confidence = item.confidence;
         reading.held = item.confidence < Unsure;
+        reading.estimated = item.estimated && metric.kind != "text";
         // A time from the entry is taken when it is not in the future.
         reading.time = item.time.isValid() && item.time <= entryTime.addSecs(3600) ? item.time : entryTime;
 

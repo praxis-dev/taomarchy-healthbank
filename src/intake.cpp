@@ -190,7 +190,11 @@ bool Intake::correct(const QString &readingId, const QString &typed, QString *er
         return false;
     }
     const QString was = Catalog::format(metrics[index], reading);
-    if (!Catalog::retype(metrics[index], typed, &reading, error) || !m_store->saveReading(reading, error))
+    if (!Catalog::retype(metrics[index], typed, &reading, error))
+        return false;
+    // A value the user typed is no longer the reader's estimate.
+    reading.estimated = false;
+    if (!m_store->saveReading(reading, error))
         return false;
     const QString now = Catalog::format(metrics[index], reading);
     Entry entry;
@@ -207,5 +211,6 @@ bool Intake::confirm(const QString &readingId, QString *error) {
         return false;
     reading.held = false;
     reading.confidence = 1;
+    reading.estimated = false;
     return m_store->saveReading(reading, error);
 }

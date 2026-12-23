@@ -22,6 +22,7 @@ struct Proposal {
         QDateTime time;     // invalid means the time of the entry
         double confidence = 1;
         QString phrase;     // the user's own words for the measure
+        bool estimated = false; // worked out by the reader, not stated in the entry
     };
     QList<Item> items;
     QList<Metric> newMetrics;

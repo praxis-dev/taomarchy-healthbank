@@ -19,13 +19,18 @@ The values in the picture are made up.
   Superwhisper installed, the line has a Speak button.
 - **Screenshots.** Ctrl + V on the line, or a picture dropped on the window.
 - **It adapts to what you log.** The catalog of measures is data, not code:
-  it starts with 29 common ones, and a value it does not know (a lab
+  it starts with 32 common ones, and a value it does not know (a lab
   marker, a supplement, a habit) becomes a measure of its own. Your own
   words for a measure are remembered, so the second time needs no model.
   The window lists only the measures you use, most used first, and names
   the ones you usually log by this hour and have not logged today. Units
   follow what you type (kg or lb, mmol/L or mg/dL). A value you correct is
   shown to the model with later entries.
+- **Food gets its macros.** Type or dictate what you ate ("200 g Greek
+  yogurt, a banana") and the reader works out calories, protein,
+  carbohydrates and fat from standard tables, keeps the list of what was
+  eaten, and adds it all to the day. Estimates are marked with ≈ until you
+  type over them; numbers you state yourself are taken as they are.
 - **Nothing is trusted blindly.** A value out of the plausible range, or one
   the model was unsure of, is held until you confirm it (Enter) or change
   it (E).
@@ -33,7 +38,7 @@ The values in the picture are made up.
   (profile, last values, averages, ranges, notes) as Markdown or JSON for
   any model or person. `healthbank export` gives everything as JSON.
 - **Commands** for scripts and agents: `add`, `list`, `metrics`, `edit`,
-  `confirm`, `delete`, `restore`, `read`, `reader`, `profile`, `context`,
+  `confirm`, `delete`, `restore`, `metrics forget`, `read`, `reader`, `profile`, `context`,
   `export`, `status`, `recover`, `rekey`. `healthbank --help` lists them.
 
 The window follows the Omarchy theme, font, corner rounding and language

@@ -60,6 +60,7 @@ struct Reading {
     QString source = "manual"; // later: connector:<name>
     double confidence = 1;
     bool held = false;      // waits for the user to confirm it
+    bool estimated = false; // worked out by the reader (the macros of a food), not stated in the entry
     QJsonObject raw;
 
     QJsonObject toJson() const;
@@ -110,6 +111,9 @@ public:
 
     bool metrics(QList<Metric> *metrics, QString *error);
     bool putMetrics(const QList<Metric> &metrics, QString *error);
+    // Takes a learned measure out of the catalog. Refused for a built-in
+    // one and for one that still has readings.
+    bool forgetMetric(const QString &key, QString *error);
 
     // By time, oldest first; deleted ones are left out.
     bool entries(const QDateTime &from, const QDateTime &to, QList<Entry> *entries, QString *error);

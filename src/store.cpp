@@ -219,6 +219,7 @@ QJsonObject Reading::toJson() const {
     object["source"] = source;
     object["confidence"] = confidence;
     object["held"] = held;
+    if (estimated) object["estimated"] = true; else object.remove("estimated");
     return object;
 }
 
@@ -238,6 +239,7 @@ Reading Reading::fromJson(const QJsonObject &object) {
     reading.source = object.value("source").toString("manual");
     reading.confidence = object.value("confidence").toDouble(1);
     reading.held = object.value("held").toBool();
+    reading.estimated = object.value("estimated").toBool();
     return reading;
 }
 
@@ -469,6 +471,28 @@ bool Store::putMetrics(const QList<Metric> &metrics, QString *error) {
                 return false;
         return true;
     }, error);
+}
+
+bool Store::forgetMetric(const QString &key, QString *error) {
+    if (!ready(error))
+        return false;
+    Metric metric;
+    {
+        Statement statement(m_db, "SELECT doc FROM metrics WHERE id = ?1 AND deleted = 0;");
+        statement.text(1, key);
+        if (!statement.next())
+            return fail(error, "There is no such measure");
+        metric = Metric::fromJson(statement.objectAt(0));
+    }
+    if (metric.origin != "learned")
+        return fail(error, "A built-in measure cannot be forgotten");
+    {
+        Statement statement(m_db, "SELECT 1 FROM readings WHERE metric = ?1 AND deleted = 0 LIMIT 1;");
+        statement.text(1, key);
+        if (statement.next())
+            return fail(error, "This measure still has readings: delete them first");
+    }
+    return mark("metrics", key, true, error);
 }
 
 bool Store::entries(const QDateTime &from, const QDateTime &to, QList<Entry> *entries, QString *error) {
