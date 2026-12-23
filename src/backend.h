@@ -20,6 +20,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
     Q_PROPERTY(QVariantList readings READ readings NOTIFY changed)
     Q_PROPERTY(QVariantList due READ due NOTIFY changed)
+    Q_PROPERTY(QVariantList days READ days NOTIFY changed)
+    Q_PROPERTY(QVariantList structure READ structure NOTIFY changed)
     Q_PROPERTY(QDate day READ day NOTIFY changed)
     Q_PROPERTY(bool today READ today NOTIFY changed)
     Q_PROPERTY(int daysAgo READ daysAgo NOTIFY changed)
@@ -55,6 +57,14 @@ public:
     QVariantList readings() const { return m_readings; }
     // Names of the measures usually logged by now that today lacks.
     QVariantList due() const { return m_due; }
+    // The days that hold anything, newest first. Each a map of noon (of the
+    // day, in milliseconds), entries and readings (how many), and open.
+    QVariantList days() const { return m_days; }
+    // The open day as it is stored, as the rows of a tree: the totals of
+    // the day, then every entry with its readings. Each a map of indent,
+    // label, value, note and head. Labels and notes are the names of the
+    // stored fields, so they are the same in every language.
+    QVariantList structure() const { return m_structure; }
     QDate day() const { return m_day; }
     bool today() const { return m_day == QDate::currentDate(); }
     int daysAgo() const { return int(m_day.daysTo(QDate::currentDate())); }
@@ -101,6 +111,8 @@ public:
     Q_INVOKABLE void readAgain(const QString &entryId);
     Q_INVOKABLE void shiftDay(int by);
     Q_INVOKABLE void goToday();
+    // To the day that holds this moment; never a day after today.
+    Q_INVOKABLE void goToDay(qint64 milliseconds);
     // The user's word on the offered reader.
     Q_INVOKABLE void acceptReader();
     Q_INVOKABLE void declineReader();
@@ -124,7 +136,7 @@ private:
     Store m_store;
     Intake m_intake;
     QList<Metric> m_metrics;
-    QVariantList m_measures, m_entries, m_readings, m_due;
+    QVariantList m_measures, m_entries, m_readings, m_due, m_days, m_structure;
     QVariantMap m_history;
     QDate m_day = QDate::currentDate();
     QString m_measure, m_problem, m_readerName, m_readerOffer, m_passphrase, m_language = "en";

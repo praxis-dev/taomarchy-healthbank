@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QMap>
 #include <QMimeData>
 #include <QProcess>
 #include <QSettings>
@@ -124,9 +125,32 @@ void Backend::reload() {
     // The day: entries, and the readings under them.
     m_entries.clear();
     m_readings.clear();
+    m_structure.clear();
+    QList<Reading> stored;
+    QVariantList tree;
+    const auto row = [](int indent, const QString &label, const QString &value, const QString &note, bool head) {
+        return QVariantMap{{"indent", indent}, {"label", label}, {"value", value}, {"note", note}, {"head", head}};
+    };
     for (const Entry &entry : entries) {
         QList<Reading> its;
         m_store.readingsOf(entry.id, &its, nullptr);
+        stored.append(its);
+        tree.append(row(1, "entry", entry.kind == "image" ? QString() : entry.text,
+                        QString("time %1 · kind %2 · state %3 · reader %4")
+                            .arg(entry.time.toLocalTime().toString("HH:mm"), entry.kind, entry.state,
+                                 entry.reader.isEmpty() ? QString("-") : entry.reader), true));
+        for (const Reading &reading : its) {
+            const int index = Catalog::find(m_metrics, reading.metric);
+            if (index < 0)
+                continue;
+            QString note = QString("source %1 · confidence %2").arg(reading.source, QString::number(reading.confidence, 'g', 2));
+            if (reading.estimated)
+                note += " · estimated";
+            if (reading.held)
+                note += " · held";
+            note += " · id " + reading.id.left(8);
+            tree.append(row(2, reading.metric, Catalog::format(m_metrics[index], reading, m_locale), note, false));
+        }
         m_entries.append(QVariantMap{{"id", entry.id}, {"time", entry.time.toMSecsSinceEpoch()}, {"kind", entry.kind},
                                      {"text", entry.text}, {"state", entry.state}, {"problem", entry.problem},
                                      {"reader", entry.reader}, {"count", int(its.size())}});
@@ -144,6 +168,38 @@ void Backend::reload() {
             first = false;
         }
     }
+
+    // The day as it is stored: what it adds up to, then what it holds.
+    m_structure.append(row(0, "day", m_day.toString(Qt::ISODate),
+                           QString("entries %1 · readings %2").arg(entries.size()).arg(stored.size()), true));
+    if (!stored.isEmpty()) {
+        m_structure.append(row(1, "totals", {}, {}, true));
+        for (const Metric &metric : m_metrics) {
+            if (metric.kind == "text")
+                continue;
+            const QList<Catalog::Day> perDay = Catalog::days(metric, stored);
+            if (perDay.isEmpty())
+                continue;
+            m_structure.append(row(2, metric.key, Catalog::format(metric, perDay.last().reading, m_locale),
+                                   QString("daily %1 · readings %2").arg(metric.daily).arg(perDay.last().count), false));
+        }
+    }
+    m_structure.append(tree);
+
+    // The days that hold anything, newest first.
+    m_days.clear();
+    QList<qint64> entryTimes, readingTimes;
+    m_store.times("entries", &entryTimes, nullptr);
+    m_store.times("readings", &readingTimes, nullptr);
+    QMap<QDate, QPair<int, int>> counts;
+    for (const qint64 time : entryTimes)
+        counts[QDateTime::fromMSecsSinceEpoch(time).date()].first += 1;
+    for (const qint64 time : readingTimes)
+        counts[QDateTime::fromMSecsSinceEpoch(time).date()].second += 1;
+    for (auto it = counts.constBegin(); it != counts.constEnd(); ++it)
+        m_days.prepend(QVariantMap{{"noon", QDateTime(it.key(), QTime(12, 0)).toMSecsSinceEpoch()},
+                                   {"entries", it.value().first}, {"readings", it.value().second},
+                                   {"open", it.key() == m_day}});
 
     // The measures in use, most used first.
     QList<Metric> used;
@@ -336,6 +392,14 @@ void Backend::readAgain(const QString &entryId) {
 void Backend::shiftDay(int by) {
     const QDate day = m_day.addDays(by);
     if (day > QDate::currentDate())
+        return;
+    m_day = day;
+    reload();
+}
+
+void Backend::goToDay(qint64 milliseconds) {
+    const QDate day = QDateTime::fromMSecsSinceEpoch(milliseconds).date();
+    if (!day.isValid() || day > QDate::currentDate())
         return;
     m_day = day;
     reload();

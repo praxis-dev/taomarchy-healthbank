@@ -31,6 +31,10 @@ The values in the picture are made up.
   carbohydrates and fat from standard tables, keeps the list of what was
   eaten, and adds it all to the day. Estimates are marked with ≈ until you
   type over them; numbers you state yourself are taken as they are.
+- **Any day, and what is stored for it.** Days lists every day that holds
+  data, to go to one. Structure shows the open day as it is stored: what
+  the day adds up to, then each entry with the readings made from it,
+  their source, confidence and whether they are estimates.
 - **Nothing is trusted blindly.** A value out of the plausible range, or one
   the model was unsure of, is held until you confirm it (Enter) or change
   it (E).
@@ -111,6 +115,8 @@ pictures without a model.
 | Up, Down (or K, J) | Move through the day |
 | Left, Right (or H, L) | The day before, the day after |
 | T | Today |
+| G | Choose a day from the days that hold data |
+| S | Show the day as it is stored (totals, entries, readings and their fields), or as the list |
 | E | Change the value of a reading |
 | D or Delete | Delete a reading, or an entry with its readings |
 | R | Read the entry again |

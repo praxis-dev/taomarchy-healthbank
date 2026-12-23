@@ -20,6 +20,11 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    // The list of days to go to, shown over the window.
+    property bool daysVisible: false
+    property int daysCursor: 0
+    // The day is shown as it is stored, instead of as the list to work in.
+    property bool structureShown: false
     // The row under the keyboard cursor: the id of an entry or a reading.
     property string cursorId: ""
     // The reading whose value is being typed over.
@@ -98,8 +103,49 @@ ApplicationWindow {
         return ""
     }
 
+    function openDays() {
+        leaveEditIfAny()
+        helpVisible = false
+        let at = 0
+        for (let i = 0; i < backend.days.length; i++)
+            if (backend.days[i].open)
+                at = i
+        daysCursor = at
+        daysVisible = true
+        keys.forceActiveFocus()
+        daysList.positionViewAtIndex(at, ListView.Center)
+    }
+
+    function pickDay(index) {
+        const day = backend.days[index]
+        daysVisible = false
+        if (!day)
+            return
+        cursorId = ""
+        backend.goToDay(day.noon)
+    }
+
+    function toggleStructure() {
+        leaveEditIfAny()
+        cursorId = ""
+        structureShown = !structureShown
+        keys.forceActiveFocus()
+    }
+
+    function entriesText(count) {
+        translator.language
+        return qsTr("%n entries", "", count)
+    }
+
     function move(by) {
-        if (rows.length === 0)
+        if (daysVisible) {
+            if (backend.days.length === 0)
+                return
+            daysCursor = Math.max(0, Math.min(backend.days.length - 1, daysCursor + by))
+            daysList.positionViewAtIndex(daysCursor, ListView.Contain)
+            return
+        }
+        if (rows.length === 0 || structureShown)
             return
         const index = rowIndex(cursorId)
         const next = index < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, index + by))
@@ -133,7 +179,7 @@ ApplicationWindow {
 
     function edit() {
         const row = cursorRow()
-        if (!row || row.row !== "reading")
+        if (!row || row.row !== "reading" || daysVisible)
             return
         editingId = row.id
         editInput.text = backend.typed(row.id)
@@ -154,6 +200,8 @@ ApplicationWindow {
 
     // Enter on a held reading says it is right; on any other it edits.
     function act() {
+        if (daysVisible)
+            return pickDay(daysCursor)
         const row = cursorRow()
         if (!row)
             return entryInput.forceActiveFocus()
@@ -167,7 +215,7 @@ ApplicationWindow {
 
     function remove(id) {
         const index = rowIndex(id)
-        if (index < 0)
+        if (index < 0 || daysVisible)
             return
         const row = rows[index]
         const next = rows[index + 1] || rows[index - 1] || null
@@ -195,6 +243,8 @@ ApplicationWindow {
     }
 
     function shiftDay(by) {
+        if (daysVisible)
+            return
         cursorId = ""
         leaveEditIfAny()
         backend.shiftDay(by)
@@ -208,6 +258,8 @@ ApplicationWindow {
     function goBack() {
         if (helpVisible)
             helpVisible = false
+        else if (daysVisible)
+            daysVisible = false
         else if (historyOpen)
             backend.measure = ""
         else
@@ -243,7 +295,9 @@ ApplicationWindow {
     Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.edit() }
     Shortcut { sequences: ["D", "Delete"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.remove(win.cursorId) }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.readAgain() }
-    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: { win.cursorId = ""; backend.goToday() } }
+    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: { win.cursorId = ""; win.daysVisible = false; backend.goToday() } }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.passphraseShown; onActivated: win.daysVisible ? win.daysVisible = false : win.openDays() }
+    Shortcut { sequence: "S"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.passphraseShown && !win.daysVisible; onActivated: win.toggleStructure() }
     Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.restore() }
     Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.move(1) }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.move(-1) }
@@ -684,6 +738,8 @@ ApplicationWindow {
                             font.bold: true
                             elide: Text.ElideRight
                         }
+                        Chip { text: qsTr("Structure"); on: win.structureShown; onClicked: win.toggleStructure() }
+                        Chip { text: qsTr("Days"); on: win.daysVisible; onClicked: win.openDays() }
                         Chip { text: "‹"; onClicked: win.shiftDay(-1) }
                         Chip { text: "›"; opacity: backend.today ? 0.4 : 1; onClicked: win.shiftDay(1) }
                         Chip { visible: !backend.today; text: qsTr("Today"); onClicked: { win.cursorId = ""; backend.goToday() } }
@@ -692,7 +748,7 @@ ApplicationWindow {
                     Hairline { visible: !win.historyOpen }
 
                     Label {
-                        visible: !win.historyOpen && win.rows.length === 0
+                        visible: !win.historyOpen && win.rows.length === 0 && !win.structureShown
                         Layout.fillWidth: true
                         text: backend.today ? qsTr("Nothing logged today. Write below what you measured, in your own words: weight 82.4, bp 118/76, slept 7 h. Or paste a screenshot.")
                                             : qsTr("Nothing was logged on this day.")
@@ -701,9 +757,90 @@ ApplicationWindow {
                         color: theme.dim
                     }
 
+                    // The day as it is stored: its totals, then every
+                    // entry with the readings made from it. Only to look at.
+                    ListView {
+                        id: structureList
+                        visible: !win.historyOpen && win.structureShown
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: backend.structure.length
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: Item {
+                            id: structureRow
+                            required property int index
+                            readonly property var info: backend.structure[index] || ({})
+                            readonly property int depth: info.indent || 0
+                            width: structureList.width
+                            // An entry stands a little apart from the one before.
+                            height: info.head && depth === 1 ? 40 : 28
+
+                            // One line down for every level the row is under.
+                            Repeater {
+                                model: structureRow.depth
+                                Rectangle {
+                                    required property int index
+                                    x: 18 + index * 22
+                                    width: 1
+                                    height: structureRow.height
+                                    color: theme.line
+                                }
+                            }
+                            Rectangle {
+                                visible: structureRow.depth > 0
+                                x: 18 + (structureRow.depth - 1) * 22
+                                y: structureRow.height - 14
+                                width: 12
+                                height: 1
+                                color: theme.line
+                            }
+
+                            RowLayout {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.leftMargin: 12 + structureRow.depth * 22 + (structureRow.depth > 0 ? 12 : 0)
+                                anchors.rightMargin: 12
+                                height: 28
+                                spacing: 12
+
+                                Label {
+                                    Layout.preferredWidth: Math.max(60, 190 - structureRow.depth * 22)
+                                    text: structureRow.info.label || ""
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 13
+                                    font.bold: structureRow.info.head === true
+                                    color: structureRow.info.head ? theme.foreground : theme.dim
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: structureRow.info.value || ""
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 14
+                                    font.bold: !structureRow.info.head
+                                    color: structureRow.info.head && structureRow.depth === 1 ? theme.dim : theme.foreground
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.maximumWidth: structureRow.width * 0.55
+                                    text: structureRow.info.note || ""
+                                    textFormat: Text.PlainText
+                                    horizontalAlignment: Text.AlignRight
+                                    font.pixelSize: 12
+                                    color: theme.dim
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+
                     ListView {
                         id: dayList
-                        visible: !win.historyOpen
+                        visible: !win.historyOpen && !win.structureShown
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
@@ -927,6 +1064,87 @@ ApplicationWindow {
             }
         }
 
+        // The days that hold anything, to go to one.
+        Rectangle {
+            visible: win.daysVisible
+            anchors.fill: parent
+            color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.92)
+
+            TapHandler { onTapped: win.daysVisible = false }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 48, 520)
+                height: Math.min(parent.height - 48, 84 + Math.max(1, backend.days.length) * 38)
+                radius: theme.radius
+                color: theme.background
+                border.width: 1
+                border.color: theme.dim
+
+                // A click inside is not a click on the shade around it.
+                TapHandler {}
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 10
+
+                    Label { text: qsTr("Days"); font.pixelSize: 15; font.bold: true }
+                    Label {
+                        visible: backend.days.length === 0
+                        text: qsTr("Nothing logged yet")
+                        font.pixelSize: 14
+                        color: theme.dim
+                    }
+                    ListView {
+                        id: daysList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: backend.days.length
+                        spacing: 2
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: Rectangle {
+                            id: daysRow
+                            required property int index
+                            readonly property var info: backend.days[index] || ({})
+                            readonly property bool isSelected: index === win.daysCursor
+                            width: daysList.width
+                            height: 36
+                            radius: theme.radius
+                            color: isSelected || daysHover.hovered ? theme.surface : "transparent"
+                            border.width: isSelected ? 1 : 0
+                            border.color: theme.dim
+
+                            HoverHandler { id: daysHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: win.pickDay(daysRow.index) }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 12
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: daysRow.info.noon ? new Date(daysRow.info.noon).toLocaleDateString(Qt.locale(), "ddd, d MMMM yyyy") : ""
+                                    font.pixelSize: 14
+                                    font.bold: daysRow.info.open === true
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    text: qsTr("%1 · %2").arg(win.entriesText(daysRow.info.entries || 0)).arg(qsTr("%n readings", "", daysRow.info.readings || 0))
+                                    font.pixelSize: 13
+                                    color: theme.dim
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Every key, shown over the window.
         Rectangle {
             visible: win.helpVisible
@@ -963,6 +1181,8 @@ ApplicationWindow {
                             ["↑ ↓", qsTr("Move through the day")],
                             ["← →", qsTr("The day before, the day after")],
                             ["T", qsTr("Today")],
+                            ["G", qsTr("Choose a day from the days with data")],
+                            ["S", qsTr("Show the day as it is stored, or as the list")],
                             ["Enter", qsTr("Confirm a held reading, or change it")],
                             ["E", qsTr("Change the value of a reading")],
                             ["D", qsTr("Delete a reading, or an entry with its readings")],

@@ -1,6 +1,11 @@
 {
   "%n readings": { "one": "%n запись", "few": "%n записи", "many": "%n записей", "other": "%n записи" },
   "%n measures": { "one": "%n показатель", "few": "%n показателя", "many": "%n показателей", "other": "%n показателя" },
+  "%n entries": { "one": "%n ввод", "few": "%n ввода", "many": "%n вводов", "other": "%n ввода" },
+  "Days": "Дни",
+  "Structure": "Структура",
+  "Choose a day from the days with data": "Выбрать день из дней с данными",
+  "Show the day as it is stored, or as the list": "Показать день так, как он хранится, или списком",
   "%1 · %2": "%1 · %2",
   "%1 · not yet today": "%1 · сегодня ещё нет",
   "%1 to %2": "от %1 до %2",

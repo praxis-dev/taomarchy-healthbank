@@ -694,6 +694,27 @@ private slots:
                 backend.putAwayPassphrase();
                 QVERIFY(!window->property("passphraseShown").toBool());
                 QCOMPARE(window->property("rows").toList().size(), 5);
+                // The same day as it is stored: the day, its totals (two
+                // measures), two entries and their three readings.
+                QCOMPARE(backend.structure().size(), 1 + 1 + 2 + 2 + 3);
+                QCOMPARE(backend.structure().first().toMap().value("note").toString(), QString("entries 2 · readings 3"));
+                QCOMPARE(backend.days().size(), 1);
+                QVERIFY(backend.days().first().toMap().value("open").toBool());
+                QVERIFY(QMetaObject::invokeMethod(window, "toggleStructure"));
+                QVERIFY(QMetaObject::invokeMethod(window, "openDays"));
+                QCoreApplication::processEvents();
+                QVERIFY(window->property("daysVisible").toBool() && window->property("structureShown").toBool());
+                // Going to a day: an earlier one opens, a later one than today does not.
+                const qint64 dayMs = 24 * 3600 * 1000;
+                backend.goToDay(QDateTime::currentMSecsSinceEpoch() + 2 * dayMs);
+                QVERIFY(backend.today());
+                backend.goToDay(QDateTime::currentMSecsSinceEpoch() - 3 * dayMs);
+                QCOMPARE(backend.daysAgo(), 3);
+                QCOMPARE(backend.structure().size(), 1);
+                QVERIFY(QMetaObject::invokeMethod(window, "pickDay", Q_ARG(QVariant, 0)));
+                QCoreApplication::processEvents();
+                QVERIFY(backend.today() && !window->property("daysVisible").toBool());
+                QVERIFY(QMetaObject::invokeMethod(window, "toggleStructure"));
                 backend.setMeasure("");
                 QCoreApplication::processEvents();
             }

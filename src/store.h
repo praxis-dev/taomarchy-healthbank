@@ -123,6 +123,8 @@ public:
     bool readings(const QDateTime &from, const QDateTime &to, const QString &metric, QList<Reading> *readings,
                   QString *error);
     bool reading(const QString &id, Reading *reading, QString *error);
+    // When every entry (or reading) was, in milliseconds, oldest first.
+    bool times(const QString &table, QList<qint64> *times, QString *error);
     // The newest reading of every measure that has one.
     bool latest(QList<Reading> *readings, QString *error);
     bool readingsOf(const QString &entryId, QList<Reading> *readings, QString *error);

@@ -537,6 +537,19 @@ bool Store::readings(const QDateTime &from, const QDateTime &to, const QString &
     return statement.ok() || fail(error, statement.problem());
 }
 
+bool Store::times(const QString &table, QList<qint64> *times, QString *error) {
+    if (!ready(error))
+        return false;
+    times->clear();
+    if (table != "entries" && table != "readings")
+        return fail(error, "No such table");
+    const QByteArray sql = "SELECT time FROM " + table.toLatin1() + " WHERE deleted = 0 ORDER BY time;";
+    Statement statement(m_db, sql.constData());
+    while (statement.next())
+        times->append(statement.wholeAt(0));
+    return statement.ok() || fail(error, statement.problem());
+}
+
 bool Store::reading(const QString &id, Reading *reading, QString *error) {
     if (!ready(error))
         return false;
