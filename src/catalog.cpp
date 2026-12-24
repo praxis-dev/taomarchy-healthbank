@@ -707,7 +707,8 @@ void Catalog::apply(const Proposal &proposal, QList<Metric> *metrics, const QDat
         reading.held = item.confidence < Unsure;
         reading.estimated = item.estimated && metric.kind != "text";
         reading.span = !item.span.isEmpty() ? item.span : type(typeOf(metric)).day ? "day" : "moment";
-        if (metric.kind == "text")
+        // The list of what was eaten in a day goes with the totals of that day.
+        if (metric.kind == "text" && metric.key != "food")
             reading.span = "moment";
         reading.meal = item.meal;
         if (!item.source.isEmpty())
