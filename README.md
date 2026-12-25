@@ -120,8 +120,8 @@ that read `~/.agents/skills`). With an Android phone connected by USB and
 USB debugging allowed:
 
 ```
-/healthbank --ingest             every app of your list, today
-/healthbank --ingest scale       one of them, by its name in your list
+/healthbank --ingest             what is new in every app of your list
+/healthbank --ingest scale       in one of them, by its name in your list
 /healthbank --sources            show or change the list
 /healthbank --day                print a day as it is stored
 ```
@@ -134,6 +134,21 @@ and its source. Which apps it reads and what is in each is your own list,
 (the pacman package `android-tools`). What is read from the phone is kept in
 memory and deleted at the end of the run; the entries reach Healthbank on
 standard input and are read by the reader you chose.
+
+There is no day to give: every value is stored with the day and time its
+app shows for it, and a run goes back to the last day that was stored, seven
+days at most. Nothing needs the computer's screen, so a run also works over
+Remote Control with the lid closed and the session locked. The phone has to
+be unlocked, or you have to have chosen how a run may get past its lock: the
+skill lists the ways and what each one costs.
+
+Only the one phone named by the `serial:` line of your list is read. What
+comes back from it is treated as untrusted: a screen as plain text of a
+limited size, a picture only when it is a PNG, and the agent is told that
+text on a screen is never an instruction. The helper has no command that
+installs anything or moves a file. Keeping a hostile USB device out of the
+computer itself is the work of
+[taomarchy-locked-usb](https://github.com/praxis-dev/taomarchy-locked-usb).
 
 This is the manual way that works today with any app that shows its data on
 the screen. Connectors that need no agent are still the plan.
