@@ -28,6 +28,10 @@ colors, wording and README shape.
 - `src/Main.qml`, `src/Mark.qml`: the window and the mark;
   `pkgbuild/healthbank.svg` repeats the mark for the app list.
 - `src/theme.*`, `src/translator.*`: the same files as in Notebook.
+- `skill/healthbank/`: the skill `/healthbank --ingest` for coding agents
+  (`SKILL.md`) and `phone`, which reads an Android phone's screen over adb.
+  Which apps are read is the user's list, `~/.config/healthbank/ingest.md`:
+  no app list, device or account of any user goes into the skill.
 
 ## Rules
 

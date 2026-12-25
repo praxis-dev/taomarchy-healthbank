@@ -9,10 +9,29 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 
+# The skill (/healthbank --ingest) is linked where coding agents look for
+# skills; a folder of that name that is not our link is left alone.
+link_skill() {
+  for skills in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    [ -d "$(dirname "$skills")" ] || continue
+    mkdir -p "$skills"
+    if [ -L "$skills/healthbank" ] || [ ! -e "$skills/healthbank" ]; then
+      ln -sfn "$ROOT/skill/healthbank" "$skills/healthbank"
+    fi
+  done
+}
+unlink_skill() {
+  for skills in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    [ "$(readlink "$skills/healthbank" 2>/dev/null)" = "$ROOT/skill/healthbank" ] && rm -f "$skills/healthbank"
+  done
+  return 0
+}
+
 case "${1:-}" in
   --remove)
     rm -f "$HOME/.local/bin/healthbank" "$DATA/applications/healthbank.desktop" \
       "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
+    unlink_skill
     echo "Removed Healthbank from $HOME/.local"
     ;;
   --user)
@@ -21,6 +40,7 @@ case "${1:-}" in
     install -Dm644 "$ROOT/pkgbuild/healthbank.svg" "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
     install -Dm644 "$ROOT/pkgbuild/healthbank.desktop" "$DATA/applications/healthbank.desktop"
     sed -i "s|^Exec=healthbank|Exec=$HOME/.local/bin/healthbank|" "$DATA/applications/healthbank.desktop"
+    link_skill
     echo "Installed Healthbank into $HOME/.local"
     ;;
   *)
@@ -39,5 +59,6 @@ case "${1:-}" in
     # which would otherwise be found first.
     rm -f "$HOME/.local/bin/healthbank" "$DATA/applications/healthbank.desktop" \
       "$DATA/icons/hicolor/scalable/apps/healthbank.svg"
+    link_skill
     ;;
 esac

@@ -113,6 +113,31 @@ Needs `sqlcipher`, `libsodium` and `libsecret` (with a running keyring, such
 as GNOME Keyring). Optional: `tesseract` and `tesseract-data-eng` to read
 pictures without a model.
 
+## Taking the day from a phone
+
+`bin/install` also links a skill for coding agents (Claude Code, and others
+that read `~/.agents/skills`). With an Android phone connected by USB and
+USB debugging allowed:
+
+```
+/healthbank --ingest             every app of your list, today
+/healthbank --ingest scale       one of them, by its name in your list
+/healthbank --sources            show or change the list
+/healthbank --day                print a day as it is stored
+```
+
+The agent reads the screens of the health apps on the phone (the watch's
+app, a blood pressure app, a scale's app, a food log kept in a chat), tracker
+by tracker, and stores each thing that was measured as an entry with its time
+and its source. Which apps it reads and what is in each is your own list,
+`~/.config/healthbank/ingest.md`, written on the first run. It needs `adb`
+(the pacman package `android-tools`). What is read from the phone is kept in
+memory and deleted at the end of the run; the entries reach Healthbank on
+standard input and are read by the reader you chose.
+
+This is the manual way that works today with any app that shows its data on
+the screen. Connectors that need no agent are still the plan.
+
 ## Keys
 
 | Key | Does |

@@ -1,0 +1,134 @@
+#!/bin/bash
+# Reads and drives the screen of an Android phone over USB debugging, for
+# the healthbank skill. What it reads is health data: it is kept in a folder
+# in memory that only the user can open, and `phone clean` removes it.
+#
+#   phone check                 is a phone connected and unlocked; which apps of the list are installed
+#   phone open <package>        start an app
+#   phone link <package> <url>  open a link inside an app
+#   phone screen                the texts on the screen: "x,y[*] text [description]" (* can be tapped)
+#   phone page [steps]          the whole screen from top to bottom, scrolling; only new lines of each step
+#   phone tap <x> <y>           tap a point
+#   phone tap <regex> [n]       tap the n-th line of `screen` that matches
+#   phone swipe up|down|left|right
+#   phone back | phone home
+#   phone shot <name>           a picture of the screen, half size; prints its path
+#   phone clean                 delete what was read, here and on the phone; stop adb if this started it
+set -u
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/healthbank/ingest.md"
+WORK="${XDG_RUNTIME_DIR:-/tmp}/healthbank-ingest"
+REMOTE=/sdcard/.healthbank-screen.xml
+
+fail() { echo "phone: $*" >&2; exit 1; }
+
+ADB="${HEALTHBANK_ADB:-}"
+[ -z "$ADB" ] && [ -r "$CONFIG" ] && ADB="$(sed -n 's/^adb:[[:space:]]*//p' "$CONFIG" | head -1)"
+ADB="${ADB/#\~/$HOME}"
+[ -z "$ADB" ] && ADB="$(command -v adb || true)"
+[ -x "$ADB" ] || fail "adb not found: install android-tools, or give its path as an 'adb:' line in $CONFIG"
+
+work() { mkdir -p "$WORK" && chmod 700 "$WORK"; }
+start_server() {
+  work
+  pgrep -x adb >/dev/null || touch "$WORK/started-adb"
+  "$ADB" start-server >/dev/null 2>&1
+}
+
+screen() {
+  work
+  "$ADB" shell uiautomator dump "$REMOTE" >/dev/null 2>&1 || fail "cannot read the screen"
+  "$ADB" exec-out cat "$REMOTE" > "$WORK/screen.xml"
+  python3 -I - "$WORK/screen.xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).iter('node'):
+    text, described = node.get('text') or '', node.get('content-desc') or ''
+    if not text and not described:
+        continue
+    box = list(map(int, re.findall(r'\d+', node.get('bounds'))))
+    line = text
+    if described and described != text:
+        line += ' [' + described + ']'
+    mark = '*' if node.get('clickable') == 'true' else ' '
+    print(f"{(box[0] + box[2]) // 2:4d},{(box[1] + box[3]) // 2:4d}{mark} {line.replace(chr(10), ' / ')}")
+PY
+}
+
+swipe() {
+  case "$1" in
+    up) "$ADB" shell input swipe 540 1700 540 700 400 ;;
+    down) "$ADB" shell input swipe 540 700 540 1700 400 ;;
+    left) "$ADB" shell input swipe 900 1200 200 1200 300 ;;
+    right) "$ADB" shell input swipe 200 1200 900 1200 300 ;;
+    *) fail "swipe up, down, left or right" ;;
+  esac
+}
+
+case "${1:-}" in
+  check)
+    start_server
+    state="$("$ADB" get-state 2>&1)" || fail "no phone answers: connect it by USB, turn on USB debugging and allow this computer on its screen ($state)"
+    "$ADB" shell dumpsys window | grep -q "isKeyguardShowing=true" && fail "the phone is locked: unlock it"
+    echo "phone: $("$ADB" shell getprop ro.product.model), local time $("$ADB" shell "date '+%Y-%m-%d %H:%M %Z'")"
+    echo "computer: local time $(date '+%Y-%m-%d %H:%M %Z')"
+    if [ -r "$CONFIG" ]; then
+      for package in $(grep -oE '`[a-z][a-z0-9_]*(\.[a-z0-9_]+)+`' "$CONFIG" | tr -d '`' | sort -u); do
+        "$ADB" shell pm list packages "$package" | grep -qx "package:$package" && echo "installed: $package" || echo "missing:   $package"
+      done
+    else
+      echo "no list of sources yet: $CONFIG"
+    fi
+    ;;
+  open)
+    [ $# -eq 2 ] || fail "open <package>"
+    "$ADB" shell monkey -p "$2" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || fail "cannot start $2"
+    ;;
+  link)
+    [ $# -eq 3 ] || fail "link <package> <url>"
+    "$ADB" shell "am start -a android.intent.action.VIEW -d '$3' $2" >/dev/null 2>&1 || fail "cannot open the link"
+    ;;
+  screen) screen ;;
+  page)
+    work
+    seen="$WORK/seen"; : > "$seen"; previous=""
+    for step in $(seq 1 "${2:-10}"); do
+      current="$(screen | sed -E 's/^ *[0-9]+, *[0-9]+//')"
+      [ "$current" = "$previous" ] && break
+      echo "--- step $step"
+      echo "$current" | grep -vxFf "$seen"
+      echo "$current" >> "$seen"
+      previous="$current"
+      swipe up; sleep 1
+    done
+    rm -f "$seen"
+    ;;
+  tap)
+    if [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ && "$3" =~ ^[0-9]+$ ]]; then
+      "$ADB" shell input tap "$2" "$3"
+    else
+      [ $# -ge 2 ] || fail "tap <x> <y>, or tap <regex> [n]"
+      line="$(screen | grep -E -- "$2" | sed -n "${3:-1}p")"
+      [ -n "$line" ] || fail "nothing on the screen matches: $2"
+      read -r x y <<< "$(echo "$line" | sed -E 's/^ *([0-9]+), *([0-9]+).*/\1 \2/')"
+      "$ADB" shell input tap "$x" "$y"
+      echo "tapped $x $y"
+    fi
+    ;;
+  swipe) swipe "${2:-}" ;;
+  back) "$ADB" shell input keyevent 4 ;;
+  home) "$ADB" shell input keyevent 3 ;;
+  shot)
+    [ $# -eq 2 ] || fail "shot <name>"
+    work
+    "$ADB" exec-out screencap -p > "$WORK/$2.png"
+    command -v magick >/dev/null && magick "$WORK/$2.png" -resize 50% "$WORK/$2.png"
+    echo "$WORK/$2.png"
+    ;;
+  clean)
+    "$ADB" shell rm -f "$REMOTE" 2>/dev/null
+    [ -e "$WORK/started-adb" ] && "$ADB" kill-server 2>/dev/null
+    rm -rf "$WORK"
+    echo "cleaned"
+    ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
