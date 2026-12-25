@@ -1,6 +1,6 @@
 ---
 name: healthbank
-description: Healthbank, the user's encrypted health data store. `/healthbank --ingest [source ...]` collects what is new in the apps on the user's Android phone, connected by USB (health and fitness apps, a blood pressure app, a food log kept in a chat), and stores every value in Healthbank with the day and time its app shows; it needs nobody at the computer, so it also runs over Remote Control with the lid closed; `/healthbank --sources` shows or changes the list of apps it reads; `/healthbank` alone or `/healthbank --day [date]` prints a day as it is stored. Use when the user says "ingest", "ingest my health data", "pull the data from the phone", "sync the watch data", "log today's food from the chat", "healthbank".
+description: Healthbank, the user's encrypted health data store. `/healthbank --ingest [source ...]` collects what is new in the apps on the user's Android phone, connected by USB (health and fitness apps, a blood pressure app, a food log kept in a chat), and stores every value in Healthbank with the day and time its app shows; it needs nobody at the computer, so it also runs over Remote Control with the computer's lid closed; the phone has to be unlocked; `/healthbank --sources` shows or changes the list of apps it reads; `/healthbank` alone or `/healthbank --day [date]` prints a day as it is stored. Use when the user says "ingest", "ingest my health data", "pull the data from the phone", "sync the watch data", "log today's food from the chat", "healthbank".
 ---
 
 # Healthbank
@@ -69,8 +69,8 @@ whole run without asking: the user has asked for it by calling the command.
 
 ### 1. Before
 
-1. `phone check`. It finds the phone, wakes it and says what is wrong when
-   it cannot; tell the user that one thing and stop. See "A locked phone".
+1. `phone check`. It finds the phone and says what is wrong when it cannot
+   be read (not connected, locked); tell the user that one thing and stop.
 2. `healthbank list --days 7` and `healthbank day` for today: what is
    stored, and the last day that has data from each source. A run covers the
    days from that day to today, and never more than the seven before today;
@@ -161,7 +161,7 @@ filing by `healthbank delete <entry>` and a clearer entry.
    show it, it covers part of the day); what was changed on earlier days.
    When asked for the data, give the day as it is stored.
 
-## With the lid closed, over Remote Control
+## With the computer's lid closed, over Remote Control
 
 Nothing in a run needs the computer's screen, a window or a key press: the
 phone is read over the cable and Healthbank is driven by its commands, with
@@ -175,21 +175,7 @@ was plugged in again. Say so; do not change that list yourself.
 
 ## A locked phone
 
-A phone that asks for its PIN or fingerprint cannot be read. `phone check`
-wakes it and gets past a lock screen that does not ask for anything; past a
-real lock it gets only when the user has decided how, which is theirs to
-decide and to set up, never yours:
-
-- unlock the phone by hand before the run; or
-- leave it unlocked while it is on the cable (Developer options, Stay
-  awake); or
-- keep it unlocked at home or near a trusted device (Extend Unlock), which
-  lasts a few hours after the last use; or
-- put the phone's PIN into the desktop keyring themselves, where `phone`
-  finds it: `secret-tool store --label="Phone unlock" app healthbank phone <serial>`.
-  Then anything running as the user on this computer can unlock the phone.
-
-Never ask for the PIN in the conversation, never type or store it yourself,
-and never read it from the keyring. `phone clean` puts the screen back to
-sleep when the run woke it, which locks it again.
-
+A locked phone is not read, and nothing is stored: `phone check` and every
+other command of `phone` stop with that one line. Tell the user and end the
+run. Never wake the phone, never try to get past its lock, never ask for its
+PIN, and change nothing on it: no setting, no file, no app.

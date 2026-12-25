@@ -138,9 +138,10 @@ standard input and are read by the reader you chose.
 There is no day to give: every value is stored with the day and time its
 app shows for it, and a run goes back to the last day that was stored, seven
 days at most. Nothing needs the computer's screen, so a run also works over
-Remote Control with the lid closed and the session locked. The phone has to
-be unlocked, or you have to have chosen how a run may get past its lock: the
-skill lists the ways and what each one costs.
+Remote Control with the lid closed and the session locked. The phone is
+left as it is: nothing is written to it, no setting of it is changed, and it
+is never woken or unlocked. While it is locked nothing is read and nothing
+is stored.
 
 Only the one phone named by the `serial:` line of your list is read. What
 comes back from it is treated as untrusted: a screen as plain text of a

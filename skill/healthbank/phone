@@ -3,8 +3,8 @@
 # the healthbank skill. What it reads is health data: it is kept in a folder
 # in memory that only the user can open, and `phone clean` removes it.
 #
-#   phone check                 find the phone, wake it, say its date and time and which apps of the
-#                               list are installed; keeps its screen on until `phone clean`
+#   phone check                 find the phone, say its date and time and which apps of the list
+#                               are installed
 #   phone open <package>        start an app
 #   phone link <package> <url>  open a link inside an app
 #   phone screen                the texts on the screen: "x,y[*] text [description]" (* can be tapped)
@@ -14,8 +14,11 @@
 #   phone swipe up|down|left|right
 #   phone back | phone home
 #   phone shot <name>           a picture of the screen, half size; prints its path
-#   phone clean                 delete what was read, here and on the phone; put the phone's screen
-#                               back as it was; stop adb if this started it
+#   phone clean                 delete what was read; stop adb if this started it
+#
+# The phone is left as it is: nothing is written to it, no setting of it is
+# changed, and it is never woken or unlocked. A phone that is locked is not
+# read at all: every command stops.
 #
 # Only the phone named by a `serial:` line of the list is talked to, when
 # there is one. What comes back from it is not trusted: a screen is taken as
@@ -25,7 +28,6 @@ set -u
 
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/healthbank/ingest.md"
 WORK="${XDG_RUNTIME_DIR:-/tmp}/healthbank-ingest"
-REMOTE=/sdcard/.healthbank-screen.xml
 
 fail() { echo "phone: $*" >&2; exit 1; }
 
@@ -43,7 +45,11 @@ ADB=adb
 
 work() { mkdir -p "$WORK" && chmod 700 "$WORK"; }
 locked() { adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
-awake() { adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
+# Every command that reads or touches the screen stops at a locked phone.
+unlocked() {
+  locked && fail "the phone is locked: nothing is read and nothing is stored until its owner unlocks it"
+  return 0
+}
 start_server() {
   work
   pgrep -x adb >/dev/null || touch "$WORK/started-adb"
@@ -52,11 +58,16 @@ start_server() {
 
 screen() {
   work
-  "$ADB" shell uiautomator dump "$REMOTE" >/dev/null 2>&1 || fail "cannot read the screen"
-  "$ADB" exec-out cat "$REMOTE" | head -c 4194305 > "$WORK/screen.xml"
+  unlocked
+  # Straight to this computer: no file is left on the phone.
+  "$ADB" exec-out uiautomator dump /dev/tty 2>/dev/null | head -c 4194305 > "$WORK/screen.xml"
   python3 -I - "$WORK/screen.xml" <<'PY' || fail "what the phone sent is not a screen"
 import re, sys, xml.etree.ElementTree as ET
 data = open(sys.argv[1], 'rb').read()
+end = data.rfind(b'</hierarchy>')
+if end < 0:
+    sys.exit(1)
+data = data[:end + len(b'</hierarchy>')]
 # No more than 4 MB, and no document type: no entities to expand.
 if len(data) > 4194304 or b'<!' in data:
     sys.exit(1)
@@ -100,25 +111,7 @@ case "${1:-}" in
     fi
     state="$(adb get-state 2>&1)" || fail "the phone does not answer: connect it by USB, turn on USB debugging and allow this computer on its screen ($state)"
     [ -z "$SERIAL" ] && echo "not pinned: add the line 'serial: $(adb get-serialno)' to $CONFIG so no other device is read"
-    # The screen as it was found, to put it back in `clean`.
-    if [ ! -e "$WORK/screen-was" ]; then
-      awake && echo on > "$WORK/screen-was" || echo off > "$WORK/screen-was"
-      adb shell settings get global stay_on_while_plugged_in | tr -dc '0-9' > "$WORK/stay-on-was"
-    fi
-    adb shell input keyevent KEYCODE_WAKEUP
-    if locked; then
-      adb shell wm dismiss-keyguard >/dev/null 2>&1; sleep 1
-      locked && adb shell input swipe 540 1800 540 600 200 && sleep 1
-    fi
-    # Only when the user has put the phone's PIN into the desktop keyring
-    # themselves. It goes to the phone on standard input, never as an argument here.
-    if locked && command -v secret-tool >/dev/null && secret-tool lookup app healthbank phone "${SERIAL:-any}" >/dev/null 2>&1; then
-      adb shell input swipe 540 1800 540 600 200; sleep 1
-      { printf 'input text '; secret-tool lookup app healthbank phone "${SERIAL:-any}" | tr -dc '0-9A-Za-z'; printf '\ninput keyevent KEYCODE_ENTER\n'; } | adb shell >/dev/null 2>&1
-      sleep 2
-    fi
-    locked && fail "the phone is locked and asks for its owner. Unlock it by hand; or, for runs with nobody at the phone, see 'A locked phone' in the skill"
-    adb shell svc power stayon usb
+    unlocked
     echo "phone: $(adb shell getprop ro.product.model), local time $(adb shell "date '+%Y-%m-%d %H:%M %Z'")"
     echo "computer: local time $(date '+%Y-%m-%d %H:%M %Z')"
     if [ -r "$CONFIG" ]; then
@@ -131,10 +124,12 @@ case "${1:-}" in
     ;;
   open)
     [[ $# -eq 2 && "$2" =~ ^[A-Za-z0-9_.]+$ ]] || fail "open <package>"
+    unlocked
     "$ADB" shell monkey -p "$2" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || fail "cannot start $2"
     ;;
   link)
     [[ $# -eq 3 && "$2" =~ ^[A-Za-z0-9_.]+$ ]] || fail "link <package> <url>"
+    unlocked
     [[ "$3" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[A-Za-z0-9._~:/?#@!$\&()*+,\;=%-]+$ ]] || fail "not a link"
     "$ADB" shell "am start -a android.intent.action.VIEW -d '$3' $2" >/dev/null 2>&1 || fail "cannot open the link"
     ;;
@@ -154,6 +149,7 @@ case "${1:-}" in
     rm -f "$seen"
     ;;
   tap)
+    unlocked
     if [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ && "$3" =~ ^[0-9]+$ ]]; then
       "$ADB" shell input tap "$2" "$3"
     else
@@ -165,12 +161,13 @@ case "${1:-}" in
       echo "tapped $x $y"
     fi
     ;;
-  swipe) swipe "${2:-}" ;;
-  back) "$ADB" shell input keyevent 4 ;;
-  home) "$ADB" shell input keyevent 3 ;;
+  swipe) unlocked; swipe "${2:-}" ;;
+  back) unlocked; "$ADB" shell input keyevent 4 ;;
+  home) unlocked; "$ADB" shell input keyevent 3 ;;
   shot)
     [[ $# -eq 2 && "$2" =~ ^[A-Za-z0-9_-]+$ ]] || fail "shot <name>"
     work
+    unlocked
     adb exec-out screencap -p | head -c 33554433 > "$WORK/$2.png"
     size="$(stat -c %s "$WORK/$2.png")"
     if [ "$size" -gt 33554432 ] || [ "$(head -c 8 "$WORK/$2.png" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
@@ -179,16 +176,9 @@ case "${1:-}" in
     echo "$WORK/$2.png"
     ;;
   clean)
-    if adb get-state >/dev/null 2>&1; then
-      adb shell rm -f "$REMOTE" 2>/dev/null
-      if [ -e "$WORK/stay-on-was" ]; then
-        adb shell settings put global stay_on_while_plugged_in "$(cat "$WORK/stay-on-was")"
-        [ "$(cat "$WORK/screen-was")" = off ] && adb shell input keyevent KEYCODE_SLEEP
-      fi
-    fi
     [ -e "$WORK/started-adb" ] && "$REAL_ADB" kill-server 2>/dev/null
     rm -rf "$WORK"
     echo "cleaned"
     ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
